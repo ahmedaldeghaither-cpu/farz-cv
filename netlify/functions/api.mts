@@ -9,9 +9,9 @@ import {
   CANDIDATE_STATUSES,
   MAX_CV_BYTES,
   NATIONALITIES,
- import { analyzeCandidate, nationalityMatches } from "../lib/analyze.js";
+  type Weights,
 } from "../../shared/constants.js";
-import { nationalityMatches } from "../lib/analyze.js";
+import { analyzeCandidate, nationalityMatches } from "../lib/analyze.js";
 import { cvStore } from "../lib/storage.js";
 
 // ---------- helpers ----------
@@ -135,20 +135,47 @@ function parseJobInput(body: Record<string, unknown>, partial = false) {
   return out;
 }
 
-async function triggerAnalysis(req: Request, candidateId: string) {
-  const token = randomBytes(24).toString("hex");
+async function triggerAnalysis(_req: Request, candidateId: string) {
+  const [candidate] = await db.select().from(candidates).where(eq(candidates.id, candidateId)).limit(1);
+  if (!candidate) return;
+
   await db
     .update(candidates)
-    .set({ analysisStatus: "pending", analysisToken: token, analysisError: null, updatedAt: new Date() })
+    .set({ analysisStatus: "processing", analysisError: null, updatedAt: new Date() })
     .where(eq(candidates.id, candidateId));
 
-  const res = await fetch(new URL("/.netlify/functions/analyze-background", req.url), {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ candidateId, token }),
-  });
-  if (!res.ok && res.status !== 202) {
-    console.error("Failed to enqueue analysis", res.status);
+  try {
+    const [job] = await db.select().from(jobs).where(eq(jobs.id, candidate.jobId)).limit(1);
+    if (!job) throw new Error("الوظيفة غير موجودة");
+
+    const pdf = await cvStore().get(candidate.cvKey, { type: "arrayBuffer" });
+    if (!pdf) throw new Error("ملف السيرة الذاتية غير موجود");
+
+    const result = await analyzeCandidate(job, candidate, pdf);
+
+    await db
+      .update(candidates)
+      .set({
+        ...result,
+        analysisStatus: "done",
+        analysisToken: null,
+        analysisError: null,
+        analyzedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(candidates.id, candidateId));
+  } catch (err) {
+    console.error("analyze: failed", candidateId, err);
+    const message = err instanceof Error ? err.message : String(err);
+    await db
+      .update(candidates)
+      .set({
+        analysisStatus: "failed",
+        analysisToken: null,
+        analysisError: message.slice(0, 500),
+        updatedAt: new Date(),
+      })
+      .where(eq(candidates.id, candidateId));
   }
 }
 
