@@ -9,7 +9,7 @@ import {
   CANDIDATE_STATUSES,
   MAX_CV_BYTES,
   NATIONALITIES,
-  type Weights,
+ import { analyzeCandidate, nationalityMatches } from "../lib/analyze.js";
 } from "../../shared/constants.js";
 import { nationalityMatches } from "../lib/analyze.js";
 import { cvStore } from "../lib/storage.js";
