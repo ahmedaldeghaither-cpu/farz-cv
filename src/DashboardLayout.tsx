@@ -12,6 +12,15 @@ import {
 import { apiFetch, logoutIdentity } from "./api";
 import type { SessionData } from "./App";
 
+function formatSaudiWhatsAppPhone(rawPhone: string): string {
+  const digits = (rawPhone || "").replace(/\D/g, "");
+  if (digits.startsWith("00966")) return digits.slice(2);
+  if (digits.startsWith("966")) return digits;
+  if (digits.startsWith("05") && digits.length === 10) return "966" + digits.slice(1);
+  if (digits.startsWith("5") && digits.length === 9) return "966" + digits;
+  return digits;
+}
+
 export default function DashboardLayout({
   session,
   onRefreshSession,
@@ -169,6 +178,7 @@ export default function DashboardLayout({
         {tab === "jobs" && selectedJob && (
           <JobCandidatesView
             job={selectedJob}
+            companyName={session.company?.name || ""}
             candidates={candidates}
             selectedCandidate={selectedCandidate}
             onSelectCandidate={setSelectedCandidate}
@@ -322,6 +332,7 @@ function CreateJobForm({ onCreated }: { onCreated: () => void }) {
 
 function JobCandidatesView({
   job,
+  companyName,
   candidates,
   selectedCandidate,
   onSelectCandidate,
@@ -334,8 +345,16 @@ function JobCandidatesView({
   const [notes, setNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
 
+  // حالة نافذة دعوة المقابلة عبر واتساب
+  const [showInviteBox, setShowInviteBox] = useState(false);
+  const [interviewDate, setInterviewDate] = useState("");
+  const [interviewTime, setInterviewTime] = useState("");
+  const [companyLocation, setCompanyLocation] = useState("");
+  const [officeFloor, setOfficeFloor] = useState("");
+
   useEffect(() => {
     setNotes(selectedCandidate?.notes || "");
+    setShowInviteBox(false);
   }, [selectedCandidate]);
 
   async function updateStatus(candidateId: string, status: string) {
@@ -359,6 +378,50 @@ function JobCandidatesView({
       onRefreshCandidates();
     } finally {
       setSavingNotes(false);
+    }
+  }
+
+  async function handleSendWhatsAppInvite(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedCandidate) return;
+
+    const waPhone = formatSaudiWhatsAppPhone(selectedCandidate.phone);
+    const orgTitle = companyName ? `شركة ${companyName}` : "الشركة";
+
+    const messageLines = [
+      `السلام عليكم ورحمة الله وبركاته الأستاذ/ة *${selectedCandidate.fullName}*،`,
+      `تحية طيبة من فريق التوظيف في *${orgTitle}*.`,
+      ``,
+      `يسعدنا دعوتكم لحضور المقابلة الشخصية لوظيفة *(${job.title})* وفق التفاصيل التالية:`,
+      `• *التاريخ:* ${interviewDate}`,
+      `• *الوقت:* الساعة ${interviewTime}`,
+      `• *مقر الشركة:* ${companyLocation}`,
+      officeFloor.trim() ? `• *الدور / القاعة:* ${officeFloor.trim()}` : "",
+      ``,
+      `نرجو تأكيد الحضور بالرد على هذه الرسالة، مع تمنياتنا لكم بالتوفيق.`,
+    ].filter(Boolean);
+
+    const text = encodeURIComponent(messageLines.join("\n"));
+    const waUrl = `https://wa.me/${waPhone}?text=${text}`;
+
+    // فتح محادثة واتساب فوراً
+    window.open(waUrl, "_blank", "noopener,noreferrer");
+
+    // تحديث حالة المرشح إلى "مقابلة" وحفظ تفاصيل الموعد في الملاحظات تلقائياً
+    const logEntry = `📅 تم إرسال دعوة مقابلة (واتساب): التاريخ ${interviewDate} | الساعة ${interviewTime} | المقر: ${companyLocation}${officeFloor.trim() ? ` | الدور: ${officeFloor.trim()}` : ""}`;
+    const updatedNotes = notes ? `${notes}\n${logEntry}` : logEntry;
+
+    try {
+      const res = await apiFetch<{ candidate: any }>(`/candidates/${selectedCandidate.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "interview", notes: updatedNotes }),
+      });
+      setNotes(updatedNotes);
+      onSelectCandidate(res.candidate);
+      onRefreshCandidates();
+      setShowInviteBox(false);
+    } catch {
+      // في حال فشل التحديث التلقائي يبقى رابط واتساب مفتوحاً بنجاح
     }
   }
 
@@ -449,7 +512,7 @@ function JobCandidatesView({
               </a>
             </div>
 
-            <div className="flex-gap" style={{ marginBottom: 16 }}>
+            <div className="flex-gap" style={{ marginBottom: 16, flexWrap: "wrap" }}>
               {CANDIDATE_STATUSES.map((st) => (
                 <button
                   key={st.value}
@@ -460,6 +523,13 @@ function JobCandidatesView({
                 </button>
               ))}
               <button
+                className="btn btn-sm"
+                style={{ background: "#16a34a", color: "#fff", border: "none" }}
+                onClick={() => setShowInviteBox((prev) => !prev)}
+              >
+                📅 دعوة للمقابلة (واتساب)
+              </button>
+              <button
                 className="btn btn-outline btn-sm"
                 onClick={async () => {
                   await apiFetch(`/candidates/${selectedCandidate.id}/reanalyze`, { method: "POST" });
@@ -469,6 +539,86 @@ function JobCandidatesView({
                 إعادة التحليل
               </button>
             </div>
+
+            {showInviteBox && (
+              <form
+                onSubmit={handleSendWhatsAppInvite}
+                style={{
+                  background: "#f0fdf4",
+                  border: "1px solid #86efac",
+                  padding: 16,
+                  borderRadius: 10,
+                  marginBottom: 16,
+                }}
+              >
+                <div className="flex-between" style={{ marginBottom: 10 }}>
+                  <strong style={{ color: "#15803d" }}>
+                    إرسال رسالة دعوة مقابلة إلى جوال المرشح ({selectedCandidate.phone})
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setShowInviteBox(false)}
+                  >
+                    إغلاق
+                  </button>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field">
+                    <label className="label">تاريخ المقابلة *</label>
+                    <input
+                      className="input"
+                      type="date"
+                      required
+                      value={interviewDate}
+                      onChange={(e) => setInterviewDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="label">الساعة / الوقت *</label>
+                    <input
+                      className="input"
+                      required
+                      placeholder="مثال: 10:30 صباحاً"
+                      value={interviewTime}
+                      onChange={(e) => setInterviewTime(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field">
+                    <label className="label">مقر الشركة / العنوان *</label>
+                    <input
+                      className="input"
+                      required
+                      placeholder="مثال: الرياض - حي العليا - طريق الملك فهد"
+                      value={companyLocation}
+                      onChange={(e) => setCompanyLocation(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="label">الدور / الطابق *</label>
+                    <input
+                      className="input"
+                      required
+                      placeholder="مثال: الدور الثالث - إدارة الموارد البشرية"
+                      value={officeFloor}
+                      onChange={(e) => setOfficeFloor(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="btn btn-sm"
+                  style={{ background: "#16a34a", color: "#fff", border: "none", marginTop: 4 }}
+                >
+                  ✓ فتح واتساب وإرسال الدعوة الآن
+                </button>
+              </form>
+            )}
 
             {selectedCandidate.analysisStatus === "done" && (
               <div>
