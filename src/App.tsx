@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { apiFetch } from "./api";
-import { LoginPage, OnboardingPage, SignupPage } from "./AuthPages";
+import { LicenseGeneratorPage, LoginPage, OnboardingPage, SignupPage } from "./AuthPages";
 import DashboardLayout from "./DashboardLayout";
 import ApplyPage from "./ApplyPage";
 
@@ -37,8 +37,11 @@ export default function App() {
 
   return (
     <Routes>
-      {/* بوابة التقديم العامة للمرشحين دون تسجيل دخول */}
+      {/* بوابة التقديم العامة للمرشحين */}
       <Route path="/apply/:jobId" element={<ApplyPage />} />
+
+      {/* بوابة مالك المنصة لإصدار مفاتيح الترخيص للشركات المشترية */}
+      <Route path="/license-admin" element={<LicenseGeneratorPage />} />
 
       {/* صفحات المصادقة */}
       <Route
