@@ -31,7 +31,7 @@ export async function extractPdfText(data: ArrayBuffer): Promise<string> {
 function normalizeText(text: string): string {
   return cleanRawPdfText(text)
     .toLowerCase()
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, "") // إزالة التشكيل والتطويل
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
     .replace(/[أإآٱ]/g, "ا")
     .replace(/ى/g, "ي")
     .replace(/ة/g, "ه")
@@ -91,7 +91,7 @@ function expandTermVariants(rawTerm: string): string[] {
 
   for (const group of SYNONYM_GROUPS) {
     const normGroup = group.map(normalizeText);
-    if (normGroup.some((g) => g === norm || g === stripped || norm.includes(g) && g.length >= 4)) {
+    if (normGroup.some((g) => g === norm || g === stripped || (norm.includes(g) && g.length >= 4))) {
       for (const item of normGroup) variants.add(item);
     }
   }
@@ -104,7 +104,6 @@ function termExistsInCv(normCv: string, rawTerm: string): boolean {
   const variants = expandTermVariants(rawTerm);
   for (const v of variants) {
     if (!v) continue;
-    // للمختصرات القصيرة مثل HR أو SAP أو VAT نتحقق من حدود الكلمة
     if (v.length <= 3) {
       const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const wordRe = new RegExp(`(?:^|\\s|/|-)${escaped}(?:$|\\s|/|-|\\.)`, "i");
@@ -137,7 +136,6 @@ function extractKeywordsFromDescription(title: string, description: string): str
     .map(([word]) => word);
 }
 
-// تحويل أسماء الشهور العربية والإنجليزية إلى رقم الشهر (1-12)
 const MONTH_MAP: Record<string, number> = {
   jan: 1, january: 1, يناير: 1, "كانون الثاني": 1,
   feb: 2, february: 2, فبراير: 2, شباط: 2,
@@ -159,7 +157,6 @@ function parseMonthYear(token: string, nowYear: number, nowMonth: number): numbe
     return nowYear * 12 + nowMonth;
   }
 
-  // صيغة MM/YYYY أو YYYY/MM
   const numSlash = clean.match(/^(\d{1,2})[/-](20[0-2]\d)$/);
   if (numSlash) {
     const m = Math.max(1, Math.min(12, Number(numSlash[1])));
@@ -174,11 +171,10 @@ function parseMonthYear(token: string, nowYear: number, nowMonth: number): numbe
     return y * 12 + m;
   }
 
-  // صيغة Month YYYY أو شهر YYYY
   const yearMatch = clean.match(/\b(20[0-2]\d)\b/);
   if (yearMatch) {
     const y = Number(yearMatch[1]);
-    let m = 6; // منتصف السنة إذا لم يُذكر الشهر
+    let m = 6;
     for (const [k, val] of Object.entries(MONTH_MAP)) {
       if (clean.includes(k)) {
         m = val;
@@ -191,21 +187,25 @@ function parseMonthYear(token: string, nowYear: number, nowMonth: number): numbe
   return null;
 }
 
-// استخراج سنوات الخبرة بدقة عالية من قسم الخبرات فقط مع دمج الفترات المتداخلة
-function estimateYearsExperience(rawText: string, normCv: string): number {
+interface ExperienceAnalysis {
+  years: number;
+  roleCount: number;
+  shortTenures: number;
+  careerGapMonths: number;
+}
+
+// استخراج سنوات الخبرة وتحليل الاستقرار الوظيفي والفجوات الزمنية
+function analyzeExperienceDetails(rawText: string, normCv: string): ExperienceAnalysis {
   const now = new Date();
   const nowYear = now.getFullYear();
   const nowMonth = now.getMonth() + 1;
   const nowTotalMonths = nowYear * 12 + nowMonth;
 
-  // 1. عزل قسم الخبرات العملية واستبعاد التعليم والدورات والميلاد
   const expSectionMatch = rawText.match(
     /(?:الخبرات\s*(?:العمليه|العملية|المهنيه|المهنية)?|الخبره\s*(?:العمليه|العملية)?|التاريخ\s*الوظيفي|المسيره\s*المهنيه|work\s*experience|professional\s*experience|employment\s*history|career\s*history|experience)([\s\S]{25,4500}?)(?=(?:التعليم|المؤهلات|الدراسه|التحصيل\s*العلمي|الشهادات|الدورات|المهارات|اللغات|المعرفون|education|academic|qualifications|certifications|training|courses|skills|languages|references)\b|$)/i,
   );
   const targetText = expSectionMatch ? expSectionMatch[1] : rawText;
-  const normTarget = normalizeText(targetText);
 
-  // 2. البحث عن تصريح صريح بعدد سنوات الخبرة داخل قسم الخبرات أو الملخص
   const explicitMatches = [
     ...normCv.matchAll(/(?:خبره|experience)\s*(?:عمليه|مهنيه|لا تقل عن|اكثر من|تزيد عن|لمده|of)?\s*(\d{1,2})(?:\.\d)?\s*(?:\+|plus)?\s*(?:سنه|سنوات|اعوام|عام|years?|yrs?)/g),
     ...normCv.matchAll(/(\d{1,2})(?:\.\d)?\s*(?:\+|plus)?\s*(?:سنه|سنوات|اعوام|عام|years?|yrs?)\s*(?:من\s*)?(?:الخبره|خبره|experience)/g),
@@ -216,7 +216,6 @@ function estimateYearsExperience(rawText: string, normCv: string): number {
     if (val > 0 && val <= 25 && val > maxExplicit) maxExplicit = val;
   }
 
-  // 3. استخراج كل الفترات الزمنية (بداية - نهاية) وحساب مجموع الشهور بدون تكرار الفترات المتداخلة
   const datePart = `(?:(?:[a-z\u0621-\u064A]{3,12}\\s+)?20[0-2]\\d|\\d{1,2}[/-]20[0-2]\\d|20[0-2]\\d[/-]\\d{1,2})`;
   const endPart = `(?:${datePart}|present|current|now|till\\s*date|to\\s*date|حتى\\s*الان|حتى\\s*الآن|الان|الآن|الحالي|الوقت\\s*الحالي|مستمر)`;
   const rangeRegex = new RegExp(`(${datePart})\\s*(?:-|–|—|to|الى|إلى|حتى)\\s*(${endPart})`, "gi");
@@ -227,7 +226,6 @@ function estimateYearsExperience(rawText: string, normCv: string): number {
     const endM = parseMonthYear(m[2], nowYear, nowMonth);
     if (startM && endM && endM >= startM && endM <= nowTotalMonths + 1) {
       const months = Math.max(1, endM - startM + 1);
-      // تجاهل الفترات غير المنطقية (أكثر من 15 سنة لوظيفة واحدة غالباً خطأ قراءة)
       if (months <= 180) {
         intervals.push([startM, endM]);
       }
@@ -235,8 +233,19 @@ function estimateYearsExperience(rawText: string, normCv: string): number {
   }
 
   if (intervals.length > 0) {
-    // دمج الفترات المتداخلة زمنياً لمنع الحساب المزدوج
     intervals.sort((a, b) => a[0] - b[0]);
+
+    let shortTenures = 0;
+    let maxGap = 0;
+    for (let i = 0; i < intervals.length; i++) {
+      const dur = intervals[i][1] - intervals[i][0] + 1;
+      if (dur < 10 && intervals[i][1] < nowTotalMonths - 1) shortTenures++;
+      if (i > 0) {
+        const gap = intervals[i][0] - intervals[i - 1][1] - 1;
+        if (gap > maxGap) maxGap = gap;
+      }
+    }
+
     const merged: Array<[number, number]> = [intervals[0]];
     for (let i = 1; i < intervals.length; i++) {
       const prev = merged[merged.length - 1];
@@ -250,14 +259,21 @@ function estimateYearsExperience(rawText: string, normCv: string): number {
 
     const totalMonths = merged.reduce((sum, [s, e]) => sum + (e - s + 1), 0);
     const calculatedYears = Math.round((totalMonths / 12) * 10) / 10;
-    if (calculatedYears > 0) {
-      return maxExplicit > 0 && Math.abs(maxExplicit - calculatedYears) <= 2 ? maxExplicit : calculatedYears;
-    }
+    const finalYears =
+      maxExplicit > 0 && Math.abs(maxExplicit - calculatedYears) <= 2 ? maxExplicit : calculatedYears;
+
+    return {
+      years: finalYears,
+      roleCount: intervals.length,
+      shortTenures,
+      careerGapMonths: maxGap,
+    };
   }
 
-  if (maxExplicit > 0) return maxExplicit;
+  if (maxExplicit > 0) {
+    return { years: maxExplicit, roleCount: 1, shortTenures: 0, careerGapMonths: 0 };
+  }
 
-  // 4. حل احتياطي محصور داخل قسم الخبرات فقط
   if (expSectionMatch) {
     const years = [...targetText.matchAll(/\b(20[0-2]\d)\b/g)]
       .map((m) => Number(m[1]))
@@ -268,11 +284,13 @@ function estimateYearsExperience(rawText: string, normCv: string): number {
       const hasCurrent = /(?:حتى الان|حتى الآن|الان|الحالي|present|current|now)/i.test(targetText);
       const maxYear = hasCurrent ? nowYear : Math.max(...years);
       const span = maxYear - minYear;
-      if (span >= 0 && span <= 20) return span === 0 ? 1 : span;
+      if (span >= 0 && span <= 20) {
+        return { years: span === 0 ? 1 : span, roleCount: 1, shortTenures: 0, careerGapMonths: 0 };
+      }
     }
   }
 
-  return 0;
+  return { years: 0, roleCount: 0, shortTenures: 0, careerGapMonths: 0 };
 }
 
 // استخراج المسمى الوظيفي الحالي أو الأخير للمرشح من السيرة الذاتية
@@ -293,8 +311,36 @@ function extractCurrentTitle(rawText: string, jobTitle: string): string {
   return termExistsInCv(normalizeText(rawText), jobTitle) ? jobTitle : `متقدم لوظيفة ${jobTitle}`;
 }
 
+// استخراج الشهادات المهنية المعتمدة من السيرة
+function extractCertifications(normCv: string): string[] {
+  const certs = [
+    { label: "SHRM", re: /\bshrm(?:-cp|-scp)?\b/i },
+    { label: "CIPD", re: /\bcipd\b/i },
+    { label: "PMP", re: /\bpmp\b/i },
+    { label: "SOCPA (زمالة المحاسبين)", re: /\bsocpa\b|سوكبا/i },
+    { label: "CPA", re: /\bcpa\b/i },
+    { label: "CMA", re: /\bcma\b/i },
+    { label: "CFA", re: /\bcfa\b/i },
+    { label: "CIA", re: /\bcia\b/i },
+    { label: "Six Sigma", re: /six\s*sigma|ستة\s*سيجما/i },
+    { label: "IELTS / TOEFL", re: /\b(?:ielts|toefl)\b/i },
+  ];
+  return certs.filter((c) => c.re.test(normCv)).map((c) => c.label);
+}
+
+// استخراج أبرز جمل الإنجازات الرقمية من السيرة الذاتية
+function extractAchievementHighlights(rawText: string): string[] {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[•\-–—*]+\s*/, "").trim())
+    .filter((l) => l.length >= 25 && l.length <= 150 && !/@/.test(l) && !/^\+?\d[\d\s-]{6,}$/.test(l));
+
+  const achievementRe = /(?:%|زيادة|تخفيض|تقليل|رفع|تحقيق|إنجاز|تطوير|قيادة|إدارة فريق|مليون|ألف|reduced|increased|achieved|improved|saved|led|managed\s+\d+|growth|kpi)/i;
+  return lines.filter((l) => achievementRe.test(l) && /\d/.test(l)).slice(0, 2);
+}
+
 // استخراج المؤهل العلمي وتقييمه
-function evaluateEducation(normCv: string, requiredEdu: string): { score: number; summary: string } {
+function evaluateEducation(normCv: string, requiredEdu: string): { score: number; summary: string; rank: number } {
   const levels = [
     { rank: 4, label: "دكتوراه", patterns: ["دكتوراه", "phd", "doctorate"] },
     { rank: 3, label: "ماجستير", patterns: ["ماجستير", "mba", "master", "masters", "msc"] },
@@ -312,7 +358,7 @@ function evaluateEducation(normCv: string, requiredEdu: string): { score: number
 
   const normReq = normalizeText(requiredEdu || "");
   if (!normReq) {
-    return { score: found.rank > 0 ? 100 : 75, summary: found.label };
+    return { score: found.rank > 0 ? 100 : 75, summary: found.label, rank: found.rank };
   }
 
   let reqRank = 0;
@@ -325,12 +371,12 @@ function evaluateEducation(normCv: string, requiredEdu: string): { score: number
 
   if (reqRank === 0) {
     const matched = termExistsInCv(normCv, requiredEdu);
-    return { score: matched ? 100 : 60, summary: found.label };
+    return { score: matched ? 100 : 60, summary: found.label, rank: found.rank };
   }
 
-  if (found.rank >= reqRank) return { score: 100, summary: found.label };
-  if (found.rank === reqRank - 1) return { score: 75, summary: found.label };
-  return { score: found.rank > 0 ? 45 : 20, summary: found.label };
+  if (found.rank >= reqRank) return { score: 100, summary: found.label, rank: found.rank };
+  if (found.rank === reqRank - 1) return { score: 75, summary: found.label, rank: found.rank };
+  return { score: found.rank > 0 ? 45 : 20, summary: found.label, rank: found.rank };
 }
 
 export function nationalityMatches(job: Pick<Job, "nationalities">, nationality: string): boolean {
@@ -364,13 +410,16 @@ export async function analyzeCandidate(job: Job, candidate: Candidate, pdf: Arra
   const requiredRatio = requiredSkills.length > 0 ? matchedSkills.length / requiredSkills.length : 1;
   const descRatio = descKeywords.length > 0 ? matchedDescKeywords.length / descKeywords.length : 1;
 
-  // وزن 75% للمهارات المطلوبة الأساسية و 25% لكلمات الوصف الوظيفي
   const skillsScore = hasReadableText
     ? Math.round((requiredRatio * 0.75 + descRatio * 0.25) * 100)
     : 0;
 
-  // 2. تقييم سنوات الخبرة
-  const years = hasReadableText ? estimateYearsExperience(cvText, normCv) : 0;
+  // 2. تحليل سنوات الخبرة والاستقرار الوظيفي
+  const expDetails = hasReadableText
+    ? analyzeExperienceDetails(cvText, normCv)
+    : { years: 0, roleCount: 0, shortTenures: 0, careerGapMonths: 0 };
+  const years = expDetails.years;
+
   let experienceScore = 100;
   if (job.minExperience > 0) {
     experienceScore = years >= job.minExperience
@@ -381,7 +430,7 @@ export async function analyzeCandidate(job: Job, candidate: Candidate, pdf: Arra
   // 3. تقييم المؤهل التعليمي
   const eduResult = hasReadableText
     ? evaluateEducation(normCv, job.education)
-    : { score: 0, summary: "تعذر استخراج النص (ملف ممسوح ضوئياً كصورة)" };
+    : { score: 0, summary: "تعذر استخراج النص (ملف ممسوح ضوئياً كصورة)", rank: 0 };
 
   // 4. الجنسية
   const natOk = nationalityMatches(job, candidate.nationality);
@@ -412,35 +461,101 @@ export async function analyzeCandidate(job: Job, candidate: Candidate, pdf: Arra
   const meetsKnockout = knockoutReasons.length === 0;
   const isMatch = meetsKnockout && matchScore >= 60;
   const verdict = isMatch ? "✅ مطابق للوظيفة" : "❌ غير مطابق للوظيفة";
+  const currentTitle = hasReadableText ? extractCurrentTitle(cvText, job.title) : `متقدم لوظيفة ${job.title}`;
 
-  // نقاط القوة والملاحظات السلبية
+  // ---------- استخراج أبرز نقاط القوة لدى المرشح ----------
   const strengths: string[] = [];
-  if (matchedSkills.length > 0) {
-    strengths.push(`توفر ${matchedSkills.length} من أصل ${requiredSkills.length} مهارات مطلوبة: ${matchedSkills.join("، ")}`);
-  }
-  if (matchedDescKeywords.length > 0) {
-    strengths.push(`تطابق ${matchedDescKeywords.length} من أصل ${descKeywords.length} مصطلحات رئيسية في الوصف الوظيفي`);
-  }
-  if (job.minExperience > 0 && years >= job.minExperience) {
-    strengths.push(`سنوات الخبرة المستخرجة (${years} سنوات) تستوفي الحد الأدنى المطلوب (${job.minExperience})`);
-  }
-  if (eduResult.score >= 100 && job.education) {
-    strengths.push(`المؤهل العلمي (${eduResult.summary}) يطابق متطلبات الوظيفة`);
+  if (hasReadableText) {
+    if (matchedSkills.length > 0) {
+      const pct = Math.round((matchedSkills.length / Math.max(1, requiredSkills.length)) * 100);
+      strengths.push(
+        `إتقان ${pct}% من المهارات الأساسية المطلوبة (${matchedSkills.length} من ${requiredSkills.length}): ${matchedSkills.join("، ")}`,
+      );
+    }
+
+    if (job.minExperience > 0 && years >= job.minExperience) {
+      const extra = Math.round((years - job.minExperience) * 10) / 10;
+      strengths.push(
+        extra >= 2
+          ? `خبرة عملية قوية (${years} سنوات) تتجاوز الحد الأدنى المطلوب (${job.minExperience} سنوات) بفارق +${extra} سنوات`
+          : `سنوات الخبرة العملية (${years} سنوات) تستوفي الحد الأدنى المطلوب للوظيفة (${job.minExperience} سنوات)`,
+      );
+    } else if (job.minExperience === 0 && years > 0) {
+      strengths.push(`يمتلك خبرة عملية سابقة تبلغ ${years} سنوات`);
+    }
+
+    if (termExistsInCv(normCv, job.title)) {
+      strengths.push(`تطابق مباشر في المسار الوظيفي مع مسمى الوظيفة (${job.title})`);
+    }
+
+    if (eduResult.score >= 100 && eduResult.rank > 0) {
+      strengths.push(`مؤهل علمي مناسب (${eduResult.summary}) يلبّي متطلبات الدور الوظيفي`);
+    }
+
+    const certs = extractCertifications(normCv);
+    if (certs.length > 0) {
+      strengths.push(`حاصل على شهادات مهنية معتمدة تعزز كفاءته: ${certs.join("، ")}`);
+    }
+
+    const techTools = ["Excel", "SAP", "ERP", "Oracle", "Power BI", "SQL", "قوى", "مدد", "GOSI"].filter((t) =>
+      termExistsInCv(normCv, t),
+    );
+    if (techTools.length > 0) {
+      strengths.push(`إلمام عملي بالأنظمة والأدوات التقنية ذات الصلة: ${techTools.join("، ")}`);
+    }
+
+    const achievements = extractAchievementHighlights(cvText);
+    for (const ach of achievements) {
+      strengths.push(`إنجاز موثّق في السيرة الذاتية: «${ach}»`);
+    }
   }
 
+  // ---------- استخراج أبرز نقاط الضعف والفجوات لدى المرشح ----------
   const redFlags: string[] = [];
   if (!hasReadableText) {
-    redFlags.push("ملف PDF عبارة عن صورة غير قابلة للقراءة النصية؛ يُرجى مراجعة الملف يدوياً");
-  }
-  if (years < job.minExperience) {
-    redFlags.push(`سنوات الخبرة المستخرجة (${years}) أقل من الحد الأدنى المطلوب (${job.minExperience})`);
-  }
-  if (missingSkills.length > 0) {
-    redFlags.push(`مهارات مطلوبة غير مذكورة في السيرة: ${missingSkills.join("، ")}`);
+    redFlags.push("ملف السيرة الذاتية محفوظ كصورة ممسوحة ضوئياً ولا يحتوي على نص قابل للتحليل الآلي؛ يلزم الفحص اليدوي");
+  } else {
+    if (missingSkills.length > 0) {
+      const missingPct = Math.round((missingSkills.length / Math.max(1, requiredSkills.length)) * 100);
+      redFlags.push(
+        `فجوة مهارية بنسبة ${missingPct}%: لم يُرصد في السيرة ذكر لـ (${missingSkills.join("، ")})`,
+      );
+    }
+
+    if (years < job.minExperience) {
+      const deficit = Math.round((job.minExperience - years) * 10) / 10;
+      redFlags.push(
+        years === 0
+          ? `لم يتم رصد سنوات خبرة عملية واضحة في السيرة، بينما تشترط الوظيفة خبرة لا تقل عن ${job.minExperience} سنوات`
+          : `نقص في سنوات الخبرة بمقدار ${deficit} سنوات (الخبرة المستخرجة ${years} سنوات مقابل ${job.minExperience} سنوات مطلوبة)`,
+      );
+    }
+
+    if (job.education && eduResult.score < 100) {
+      redFlags.push(
+        `المؤهل العلمي المرصود (${eduResult.summary}) أقل من المؤهل المحدد في شروط الوظيفة (${job.education})`,
+      );
+    }
+
+    if (!termExistsInCv(normCv, job.title) && matchedDescKeywords.length < Math.ceil(descKeywords.length * 0.35)) {
+      redFlags.push(`اختلاف نسبي في الخلفية الوظيفية؛ المسار السابق للمرشح (${currentTitle}) يبتعد جزئياً عن مهام (${job.title})`);
+    }
+
+    if (expDetails.shortTenures >= 2) {
+      redFlags.push(`ملاحظة استقرار وظيفي: تكرر الانتقال بين الوظائف بمدد قصيرة (أقل من 10 أشهر في ${expDetails.shortTenures} محطات وظيفية)`);
+    }
+
+    if (expDetails.careerGapMonths >= 12) {
+      redFlags.push(`وجود فجوة انقطاع زمني بين الوظائف تبلغ نحو ${Math.round(expDetails.careerGapMonths / 12)} سنة`);
+    }
+
+    if (normCv.length < 350) {
+      redFlags.push("محتوى السيرة الذاتية مختصر جداً ويفتقر لتفصيل المهام والمسؤوليات السابقة");
+    }
   }
 
   const summary = hasReadableText
-    ? `${verdict} (نسبة التطابق الكلية: ${matchScore}%). تطابقت ${matchedSkills.length} من ${requiredSkills.length} مهارات مطلوبة، و${matchedDescKeywords.length} مصطلحاً من الوصف الوظيفي، مع خبرة عملية مستخرجة تبلغ ${years} سنوات ومؤهل (${eduResult.summary}).`
+    ? `${verdict} (نسبة التطابق الكلية: ${matchScore}%). تطابقت ${matchedSkills.length} من ${requiredSkills.length} مهارات مطلوبة، مع خبرة عملية مستخرجة تبلغ ${years} سنوات ومؤهل (${eduResult.summary}). أبرز نقاط القوة: ${strengths[0] ?? "لا توجد نقاط بارزة"} | أبرز نقاط الضعف: ${redFlags[0] ?? "لا توجد فجوات جوهرية"}.`
     : `⚠️ تعذر قراءة نص السيرة الذاتية تلقائياً لأن ملف PDF محفوظ كصورة وليس نصاً. يُرجى تحميل الملف ومراجعته يدوياً.`;
 
   const extractedSkills = [...new Set([...matchedSkills, ...matchedDescKeywords])].slice(0, 25);
@@ -456,14 +571,14 @@ export async function analyzeCandidate(job: Job, candidate: Candidate, pdf: Arra
     meetsKnockout,
     knockoutReasons,
     yearsExperience: years > 0 ? years : null,
-    currentTitle: hasReadableText ? extractCurrentTitle(cvText, job.title) : `متقدم لوظيفة ${job.title}`,
+    currentTitle,
     educationSummary: eduResult.summary,
     extractedSkills,
     matchedSkills,
     missingSkills,
     summary,
-    strengths,
-    redFlags,
+    strengths: strengths.slice(0, 8),
+    redFlags: redFlags.slice(0, 8),
     interviewQuestions,
   };
 }
