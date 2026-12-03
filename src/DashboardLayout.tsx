@@ -34,7 +34,7 @@ function escapeHtml(val: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
-// تصدير تقرير شامل لجميع المتقدمين بصيغة CSV متوافقة تماماً مع Excel العربي
+// تصدير تقرير شامل لجميع المتقدمين بصيغة CSV متوافقة تماماً مع Excel العربي والإنجليزي
 function downloadJobExcelReport(job: any, candidates: any[], companyName: string) {
   const sorted = [...candidates].sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1));
 
@@ -77,7 +77,7 @@ function downloadJobExcelReport(job: any, candidates: any[], companyName: string
   const csvContent =
     "\uFEFF" +
     [headers, ...rows]
-      .map((row) => row.map(escapeCsvCell).join(","))
+      .map((row) => row.map(escapeCsvCell).join(";"))
       .join("\r\n");
 
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
