@@ -48,14 +48,44 @@ const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice
 
 const inviteCode = () => randomBytes(5).toString("hex").toUpperCase();
 
-async function requireUser() {
-  const user = await getUser();
-  if (!user) throw new HttpError(401, "يجب تسجيل الدخول");
-  return user;
+function parseStaffHeader(req: Request): { staffId: string; code: string } | null {
+  const token = req.headers.get("x-staff-token");
+  if (!token) return null;
+  const idx = token.indexOf(":");
+  if (idx <= 0) return null;
+  const staffId = token.slice(0, idx).trim();
+  const code = token.slice(idx + 1).trim().toUpperCase();
+  if (!staffId.startsWith("staff_") || !code) return null;
+  return { staffId, code };
 }
 
-async function requireMember() {
-  const user = await requireUser();
+async function requireMember(req: Request) {
+  // 1. التحقق أولاً إذا كان الدخول عبر جلسة أخصائي توظيف (رمز الدعوة + الاسم)
+  const staffAuth = parseStaffHeader(req);
+  if (staffAuth) {
+    const [row] = await db
+      .select({ member: members, company: companies })
+      .from(members)
+      .innerJoin(companies, eq(companies.id, members.companyId))
+      .where(and(eq(members.userId, staffAuth.staffId), eq(companies.inviteCode, staffAuth.code)))
+      .limit(1);
+
+    if (!row) {
+      throw new HttpError(401, "تم إلغاء صلاحية الدخول أو تغيير رمز الدعوة من قبل الإدارة");
+    }
+    return {
+      user: {
+        id: row.member.userId,
+        email: row.member.email,
+        name: row.member.name || "أخصائي توظيف",
+      },
+      member: row.member,
+    };
+  }
+
+  // 2. الدخول القياسي لمدير الموارد البشرية (Netlify Identity)
+  const user = await getUser();
+  if (!user) throw new HttpError(401, "يجب تسجيل الدخول");
   const [member] = await db.select().from(members).where(eq(members.userId, user.id)).limit(1);
   if (!member) throw new HttpError(403, "لا توجد شركة مرتبطة بهذا الحساب");
   return { user, member };
@@ -186,8 +216,71 @@ const publicCandidate = <T extends { analysisToken?: string | null; cvKey?: stri
 
 // ---------- route handlers ----------
 
-async function getMe() {
-  const user = await requireUser();
+// تسجيل دخول أخصائي التوظيف مباشرة برمز الدعوة واسمه فقط دون الحاجة لإيميل أو كلمة مرور
+async function staffLogin(req: Request) {
+  const body = await readJson(req);
+  const name = str(body.name, 120);
+  const code = str(body.inviteCode, 30).toUpperCase();
+
+  if (name.length < 2) throw new HttpError(422, "يرجى إدخال اسم الموظف الكامل");
+  if (!code) throw new HttpError(422, "يرجى إدخال رمز الدعوة");
+
+  const [company] = await db.select().from(companies).where(eq(companies.inviteCode, code)).limit(1);
+  if (!company) throw new HttpError(404, "رمز الدعوة غير صحيح أو تم تغييره من قبل الإدارة");
+
+  // البحث إذا كان الموظف مسجلاً مسبقاً بنفس الاسم في هذه الشركة لتجنب تكرار اسمه في القائمة
+  const existingMembers = await db
+    .select()
+    .from(members)
+    .where(and(eq(members.companyId, company.id), eq(members.role, "member")));
+
+  const matchedExisting = existingMembers.find(
+    (m) => m.userId.startsWith("staff_") && (m.name || "").trim().toLowerCase() === name.toLowerCase(),
+  );
+
+  let staffUserId = matchedExisting?.userId;
+  if (!staffUserId) {
+    staffUserId = `staff_${randomUUID()}`;
+    await db.insert(members).values({
+      userId: staffUserId,
+      companyId: company.id,
+      email: "دخول برمز الدعوة",
+      name,
+      role: "member",
+    });
+  }
+
+  return json({
+    staffToken: `${staffUserId}:${company.inviteCode}`,
+    company,
+    name,
+  });
+}
+
+async function getMe(req: Request) {
+  const staffAuth = parseStaffHeader(req);
+  if (staffAuth) {
+    const [row] = await db
+      .select({ member: members, company: companies })
+      .from(members)
+      .innerJoin(companies, eq(companies.id, members.companyId))
+      .where(and(eq(members.userId, staffAuth.staffId), eq(companies.inviteCode, staffAuth.code)))
+      .limit(1);
+
+    if (!row) throw new HttpError(401, "انتهت صلاحية الجلسة");
+    return json({
+      user: {
+        id: row.member.userId,
+        email: row.member.email,
+        name: row.member.name || "أخصائي توظيف",
+      },
+      member: row.member,
+      company: row.company,
+    });
+  }
+
+  const user = await getUser();
+  if (!user) throw new HttpError(401, "يجب تسجيل الدخول");
   const [row] = await db
     .select({ member: members, company: companies })
     .from(members)
@@ -202,7 +295,8 @@ async function getMe() {
 }
 
 async function onboarding(req: Request) {
-  const user = await requireUser();
+  const user = await getUser();
+  if (!user) throw new HttpError(401, "يجب تسجيل الدخول");
   const [existing] = await db.select().from(members).where(eq(members.userId, user.id)).limit(1);
   if (existing) throw new HttpError(409, "حسابك مرتبط بشركة بالفعل");
 
@@ -225,11 +319,17 @@ async function onboarding(req: Request) {
   return json({ company }, 201);
 }
 
-async function getCompany() {
-  const { member } = await requireMember();
+async function getCompany(req: Request) {
+  const { member } = await requireMember(req);
   const [company] = await db.select().from(companies).where(eq(companies.id, member.companyId)).limit(1);
   const team = await db
-    .select({ email: members.email, name: members.name, role: members.role, createdAt: members.createdAt })
+    .select({
+      userId: members.userId,
+      email: members.email,
+      name: members.name,
+      role: members.role,
+      createdAt: members.createdAt,
+    })
     .from(members)
     .where(eq(members.companyId, member.companyId))
     .orderBy(members.createdAt);
@@ -237,7 +337,7 @@ async function getCompany() {
 }
 
 async function updateCompany(req: Request) {
-  const { member } = await requireMember();
+  const { member } = await requireMember(req);
   if (member.role !== "owner") throw new HttpError(403, "هذا الإجراء متاح لمالك الحساب فقط");
   const body = await readJson(req);
   const patch: { name?: string; inviteCode?: string } = {};
@@ -251,8 +351,32 @@ async function updateCompany(req: Request) {
   return json({ company });
 }
 
-async function listJobs() {
-  const { member } = await requireMember();
+// حذف أخصائي توظيف / عضو فريق وسحب صلاحيته فوراً (متاح للمالك فقط)
+async function removeMember(req: Request, targetUserId: string) {
+  const { member } = await requireMember(req);
+  if (member.role !== "owner") throw new HttpError(403, "هذا الإجراء متاح لمالك الحساب فقط");
+  if (!targetUserId || targetUserId === member.userId) {
+    throw new HttpError(422, "لا يمكن حذف حساب مالك الشركة");
+  }
+
+  const [target] = await db
+    .select()
+    .from(members)
+    .where(and(eq(members.companyId, member.companyId), eq(members.userId, targetUserId)))
+    .limit(1);
+
+  if (!target) throw new HttpError(404, "الموظف غير موجود");
+  if (target.role === "owner") throw new HttpError(403, "لا يمكن حذف مالك الحساب");
+
+  await db
+    .delete(members)
+    .where(and(eq(members.companyId, member.companyId), eq(members.userId, targetUserId)));
+
+  return json({ ok: true });
+}
+
+async function listJobs(req: Request) {
+  const { member } = await requireMember(req);
   const rows = await db
     .select({
       job: jobs,
@@ -271,7 +395,7 @@ async function listJobs() {
 }
 
 async function createJob(req: Request) {
-  const { user, member } = await requireMember();
+  const { user, member } = await requireMember(req);
   const input = parseJobInput(await readJson(req));
   const [job] = await db
     .insert(jobs)
@@ -280,13 +404,13 @@ async function createJob(req: Request) {
   return json({ job }, 201);
 }
 
-async function getJob(id: string) {
-  const { member } = await requireMember();
+async function getJob(req: Request, id: string) {
+  const { member } = await requireMember(req);
   return json({ job: await loadJob(member.companyId, id) });
 }
 
 async function updateJob(req: Request, id: string) {
-  const { member } = await requireMember();
+  const { member } = await requireMember(req);
   await loadJob(member.companyId, id);
   const input = parseJobInput(await readJson(req), true);
   const [job] = await db
@@ -297,8 +421,8 @@ async function updateJob(req: Request, id: string) {
   return json({ job });
 }
 
-async function deleteJob(id: string) {
-  const { member } = await requireMember();
+async function deleteJob(req: Request, id: string) {
+  const { member } = await requireMember(req);
   await loadJob(member.companyId, id);
   const keys = await db.select({ key: candidates.cvKey }).from(candidates).where(eq(candidates.jobId, id));
   await db.delete(jobs).where(and(eq(jobs.id, id), eq(jobs.companyId, member.companyId)));
@@ -307,8 +431,8 @@ async function deleteJob(id: string) {
   return json({ ok: true });
 }
 
-async function listCandidates(jobId: string) {
-  const { member } = await requireMember();
+async function listCandidates(req: Request, jobId: string) {
+  const { member } = await requireMember(req);
   await loadJob(member.companyId, jobId);
   const rows = await db
     .select()
@@ -318,13 +442,13 @@ async function listCandidates(jobId: string) {
   return json({ candidates: rows.map(publicCandidate) });
 }
 
-async function getCandidate(id: string) {
-  const { member } = await requireMember();
+async function getCandidate(req: Request, id: string) {
+  const { member } = await requireMember(req);
   return json({ candidate: publicCandidate(await loadCandidate(member.companyId, id)) });
 }
 
 async function updateCandidate(req: Request, id: string) {
-  const { member } = await requireMember();
+  const { member } = await requireMember(req);
   await loadCandidate(member.companyId, id);
   const body = await readJson(req);
   const patch: { status?: string; notes?: string; updatedAt: Date } = { updatedAt: new Date() };
@@ -341,16 +465,16 @@ async function updateCandidate(req: Request, id: string) {
   return json({ candidate: publicCandidate(candidate) });
 }
 
-async function deleteCandidate(id: string) {
-  const { member } = await requireMember();
+async function deleteCandidate(req: Request, id: string) {
+  const { member } = await requireMember(req);
   const c = await loadCandidate(member.companyId, id);
   await db.delete(candidates).where(eq(candidates.id, c.id));
   await cvStore().delete(c.cvKey).catch(() => {});
   return json({ ok: true });
 }
 
-async function downloadCv(id: string) {
-  const { member } = await requireMember();
+async function downloadCv(req: Request, id: string) {
+  const { member } = await requireMember(req);
   const c = await loadCandidate(member.companyId, id);
   const data = await cvStore().get(c.cvKey, { type: "arrayBuffer" });
   if (!data) throw new HttpError(404, "الملف غير موجود");
@@ -365,7 +489,7 @@ async function downloadCv(id: string) {
 }
 
 async function reanalyze(req: Request, id: string) {
-  const { member } = await requireMember();
+  const { member } = await requireMember(req);
   const c = await loadCandidate(member.companyId, id);
   await triggerAnalysis(req, c.id);
   return json({ ok: true }, 202);
@@ -470,32 +594,38 @@ export default async (req: Request, _context: Context) => {
   const [a, b, c] = parts;
 
   try {
-    if (a === "me" && !b && m === "GET") return await getMe();
+    if (a === "staff-login" && !b && m === "POST") return await staffLogin(req);
+    if (a === "me" && !b && m === "GET") return await getMe(req);
     if (a === "onboarding" && !b && m === "POST") return await onboarding(req);
 
-    if (a === "company" && !b) {
-      if (m === "GET") return await getCompany();
-      if (m === "PATCH") return await updateCompany(req);
+    if (a === "company") {
+      if (!b) {
+        if (m === "GET") return await getCompany(req);
+        if (m === "PATCH") return await updateCompany(req);
+      }
+      if (b === "members" && c && m === "DELETE") {
+        return await removeMember(req, decodeURIComponent(c));
+      }
     }
 
     if (a === "jobs") {
-      if (!b && m === "GET") return await listJobs();
+      if (!b && m === "GET") return await listJobs(req);
       if (!b && m === "POST") return await createJob(req);
       if (b && !c) {
-        if (m === "GET") return await getJob(b);
+        if (m === "GET") return await getJob(req, b);
         if (m === "PATCH") return await updateJob(req, b);
-        if (m === "DELETE") return await deleteJob(b);
+        if (m === "DELETE") return await deleteJob(req, b);
       }
-      if (b && c === "candidates" && m === "GET") return await listCandidates(b);
+      if (b && c === "candidates" && m === "GET") return await listCandidates(req, b);
     }
 
     if (a === "candidates" && b) {
       if (!c) {
-        if (m === "GET") return await getCandidate(b);
+        if (m === "GET") return await getCandidate(req, b);
         if (m === "PATCH") return await updateCandidate(req, b);
-        if (m === "DELETE") return await deleteCandidate(b);
+        if (m === "DELETE") return await deleteCandidate(req, b);
       }
-      if (c === "cv" && m === "GET") return await downloadCv(b);
+      if (c === "cv" && m === "GET") return await downloadCv(req, b);
       if (c === "reanalyze" && m === "POST") return await reanalyze(req, b);
     }
 
