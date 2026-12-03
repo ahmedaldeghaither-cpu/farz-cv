@@ -1,7 +1,31 @@
+const STAFF_TOKEN_KEY = "farz_staff_token";
+
+export function getStaffToken(): string | null {
+  try {
+    return localStorage.getItem(STAFF_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStaffToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(STAFF_TOKEN_KEY, token);
+    else localStorage.removeItem(STAFF_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export async function apiFetch<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
+  }
+
+  const staffToken = getStaffToken();
+  if (staffToken) {
+    headers.set("x-staff-token", staffToken);
   }
 
   const res = await fetch(`/api${path}`, {
@@ -14,12 +38,25 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}): P
   const data = isJson ? await res.json() : null;
 
   if (!res.ok) {
+    if (res.status === 401 && staffToken) {
+      setStaffToken(null);
+    }
     throw new Error(data?.error || `خطأ في الطلب (${res.status})`);
   }
   return data as T;
 }
 
+export async function loginWithStaffCode(name: string, inviteCode: string) {
+  const data = await apiFetch<{ staffToken: string; company: any; name: string }>("/staff-login", {
+    method: "POST",
+    body: JSON.stringify({ name, inviteCode }),
+  });
+  setStaffToken(data.staffToken);
+  return data;
+}
+
 export async function loginWithIdentity(email: string, password: string) {
+  setStaffToken(null);
   const form = new URLSearchParams();
   form.set("grant_type", "password");
   form.set("username", email);
@@ -39,6 +76,7 @@ export async function loginWithIdentity(email: string, password: string) {
 }
 
 export async function signupWithIdentity(email: string, password: string, fullName: string) {
+  setStaffToken(null);
   const res = await fetch("/.netlify/identity/signup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -56,6 +94,7 @@ export async function signupWithIdentity(email: string, password: string, fullNa
 }
 
 export function logoutIdentity() {
+  setStaffToken(null);
   document.cookie = "nf_jwt=; path=/; max-age=0";
   window.location.href = "/login";
 }
