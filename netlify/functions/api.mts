@@ -1,7 +1,7 @@
 import type { Config, Context } from "@netlify/functions";
 import { getUser } from "@netlify/identity";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { db } from "../../db/index.js";
 import { candidates, companies, jobs, members, type Job } from "../../db/schema.js";
 import {
@@ -45,6 +45,18 @@ async function readJson(req: Request): Promise<Record<string, unknown>> {
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 const inviteCode = () => randomBytes(4).toString("hex").toUpperCase();
+
+const MASTER_LICENSE_SECRET = process.env.FARZ_MASTER_SECRET || "FARZ-OWNER-SECRET-2026";
+
+function computeCompanyLicenseKey(companyName: string): string {
+  const cleanName = companyName.trim().toLowerCase().replace(/\s+/g, " ");
+  const hash = createHmac("sha256", MASTER_LICENSE_SECRET)
+    .update(cleanName)
+    .digest("hex")
+    .slice(0, 10)
+    .toUpperCase();
+  return `FARZ-${hash}`;
+}
 
 function parseStaffHeader(req: Request): { staffId: string; code: string } | null {
   const token = req.headers.get("x-staff-token");
@@ -218,6 +230,24 @@ const publicCandidate = <T extends { analysisToken?: string | null; cvKey?: stri
 
 // ---------- route handlers ----------
 
+async function generateLicense(req: Request) {
+  const body = await readJson(req);
+  const masterPassword = str(body.masterPassword, 120);
+  const companyName = str(body.companyName, 120);
+
+  if (masterPassword !== MASTER_LICENSE_SECRET) {
+    throw new HttpError(401, "كلمة مرور مالك المنصة غير صحيحة");
+  }
+  if (companyName.length < 2) {
+    throw new HttpError(422, "يرجى إدخال اسم الشركة المشترية");
+  }
+
+  return json({
+    companyName,
+    licenseKey: computeCompanyLicenseKey(companyName),
+  });
+}
+
 async function staffLogin(req: Request) {
   const body = await readJson(req);
   const name = str(body.name, 120);
@@ -317,7 +347,16 @@ async function onboarding(req: Request) {
   }
 
   const companyName = str(body.companyName, 120);
+  const licenseKey = str(body.licenseKey, 40).toUpperCase();
+
   if (companyName.length < 2) throw new HttpError(422, "اسم الشركة مطلوب");
+  if (!licenseKey) throw new HttpError(422, "مفتاح الترخيص مطلوب لتفعيل حساب الشركة");
+
+  const expectedKey = computeCompanyLicenseKey(companyName);
+  if (licenseKey !== expectedKey) {
+    throw new HttpError(403, "مفتاح الترخيص غير صحيح أو غير مطابق لاسم الشركة. تواصل مع إدارة فرز للحصول على الترخيص.");
+  }
+
   const [company] = await db.insert(companies).values({ name: companyName, inviteCode: inviteCode() }).returning();
   await db.insert(members).values({ userId: user.id, companyId: company.id, email, name, role: "owner" });
   return json({ company }, 201);
@@ -355,7 +394,6 @@ async function updateCompany(req: Request) {
 
   if (body.regenerateInvite) {
     patch.inviteCode = inviteCode();
-    // حذف جميع أخصائيي التوظيف تلقائياً عند تغيير رمز الدعوة لطردهم فوراً ومنع دخولهم بالرمز القديم
     await db
       .delete(members)
       .where(and(eq(members.companyId, member.companyId), eq(members.role, "member")));
@@ -439,7 +477,6 @@ async function updateJob(req: Request, id: string) {
   return json({ job });
 }
 
-// صلاحية حذف الوظيفة حصرية لمدير الموارد البشرية (المالك) فقط
 async function deleteJob(req: Request, id: string) {
   const { member } = await requireMember(req);
   assertOwner(member);
@@ -468,7 +505,7 @@ async function getCandidate(req: Request, id: string) {
 }
 
 async function updateCandidate(req: Request, id: string) {
-  const { user, member } = await requireMember(req);
+  const { member } = await requireMember(req);
   await loadCandidate(member.companyId, id);
   const body = await readJson(req);
   const patch: { status?: string; notes?: string; updatedAt: Date } = { updatedAt: new Date() };
@@ -476,10 +513,7 @@ async function updateCandidate(req: Request, id: string) {
     if (!STATUS_VALUES.has(String(body.status))) throw new HttpError(422, "حالة غير صالحة");
     patch.status = String(body.status);
   }
-  if ("notes" in body) {
-    const rawNote = str(body.notes, 4000);
-    patch.notes = rawNote;
-  }
+  if ("notes" in body) patch.notes = str(body.notes, 4000);
   const [candidate] = await db
     .update(candidates)
     .set(patch)
@@ -488,7 +522,6 @@ async function updateCandidate(req: Request, id: string) {
   return json({ candidate: publicCandidate(candidate) });
 }
 
-// صلاحية حذف المتقدم حصرية لمدير الموارد البشرية (المالك) فقط
 async function deleteCandidate(req: Request, id: string) {
   const { member } = await requireMember(req);
   assertOwner(member);
@@ -619,6 +652,7 @@ export default async (req: Request, _context: Context) => {
   const [a, b, c] = parts;
 
   try {
+    if (a === "license" && b === "generate" && m === "POST") return await generateLicense(req);
     if (a === "staff-login" && !b && m === "POST") return await staffLogin(req);
     if (a === "me" && !b && m === "GET") return await getMe(req);
     if (a === "onboarding" && !b && m === "POST") return await onboarding(req);
