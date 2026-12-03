@@ -14,8 +14,6 @@ import {
 import { analyzeCandidate, nationalityMatches } from "../lib/analyze.js";
 import { cvStore } from "../lib/storage.js";
 
-// ---------- helpers ----------
-
 class HttpError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -46,7 +44,7 @@ async function readJson(req: Request): Promise<Record<string, unknown>> {
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-const inviteCode = () => randomBytes(5).toString("hex").toUpperCase();
+const inviteCode = () => randomBytes(4).toString("hex").toUpperCase();
 
 function parseStaffHeader(req: Request): { staffId: string; code: string } | null {
   const token = req.headers.get("x-staff-token");
@@ -60,7 +58,6 @@ function parseStaffHeader(req: Request): { staffId: string; code: string } | nul
 }
 
 async function requireMember(req: Request) {
-  // 1. التحقق أولاً إذا كان الدخول عبر جلسة أخصائي توظيف (رمز الدعوة + الاسم)
   const staffAuth = parseStaffHeader(req);
   if (staffAuth) {
     const [row] = await db
@@ -71,7 +68,7 @@ async function requireMember(req: Request) {
       .limit(1);
 
     if (!row) {
-      throw new HttpError(401, "تم إلغاء صلاحية الدخول أو تغيير رمز الدعوة من قبل الإدارة");
+      throw new HttpError(401, "تم إيقاف صلاحية دخولك أو تغيير رمز الدعوة من قبل مدير الموارد البشرية");
     }
     return {
       user: {
@@ -83,12 +80,17 @@ async function requireMember(req: Request) {
     };
   }
 
-  // 2. الدخول القياسي لمدير الموارد البشرية (Netlify Identity)
   const user = await getUser();
   if (!user) throw new HttpError(401, "يجب تسجيل الدخول");
   const [member] = await db.select().from(members).where(eq(members.userId, user.id)).limit(1);
   if (!member) throw new HttpError(403, "لا توجد شركة مرتبطة بهذا الحساب");
   return { user, member };
+}
+
+function assertOwner(member: { role: string }) {
+  if (member.role !== "owner") {
+    throw new HttpError(403, "عذراً، هذا الإجراء متاح لمدير الموارد البشرية (المالك) فقط");
+  }
 }
 
 async function loadJob(companyId: string, jobId: string) {
@@ -216,19 +218,17 @@ const publicCandidate = <T extends { analysisToken?: string | null; cvKey?: stri
 
 // ---------- route handlers ----------
 
-// تسجيل دخول أخصائي التوظيف مباشرة برمز الدعوة واسمه فقط دون الحاجة لإيميل أو كلمة مرور
 async function staffLogin(req: Request) {
   const body = await readJson(req);
   const name = str(body.name, 120);
   const code = str(body.inviteCode, 30).toUpperCase();
 
-  if (name.length < 2) throw new HttpError(422, "يرجى إدخال اسم الموظف الكامل");
+  if (name.length < 2) throw new HttpError(422, "يرجى إدخال اسم أخصائي التوظيف الكامل");
   if (!code) throw new HttpError(422, "يرجى إدخال رمز الدعوة");
 
   const [company] = await db.select().from(companies).where(eq(companies.inviteCode, code)).limit(1);
-  if (!company) throw new HttpError(404, "رمز الدعوة غير صحيح أو تم تغييره من قبل الإدارة");
+  if (!company) throw new HttpError(404, "رمز الدعوة غير صحيح أو تم إيقافه من قبل مدير الموارد البشرية");
 
-  // البحث إذا كان الموظف مسجلاً مسبقاً بنفس الاسم في هذه الشركة لتجنب تكرار اسمه في القائمة
   const existingMembers = await db
     .select()
     .from(members)
@@ -267,7 +267,7 @@ async function getMe(req: Request) {
       .where(and(eq(members.userId, staffAuth.staffId), eq(companies.inviteCode, staffAuth.code)))
       .limit(1);
 
-    if (!row) throw new HttpError(401, "انتهت صلاحية الجلسة");
+    if (!row) throw new HttpError(401, "تم إلغاء صلاحية الدخول من قبل المدير");
     return json({
       user: {
         id: row.member.userId,
@@ -275,7 +275,11 @@ async function getMe(req: Request) {
         name: row.member.name || "أخصائي توظيف",
       },
       member: row.member,
-      company: row.company,
+      company: {
+        id: row.company.id,
+        name: row.company.name,
+        inviteCode: row.member.role === "owner" ? row.company.inviteCode : "",
+      },
     });
   }
 
@@ -321,6 +325,7 @@ async function onboarding(req: Request) {
 
 async function getCompany(req: Request) {
   const { member } = await requireMember(req);
+  assertOwner(member);
   const [company] = await db.select().from(companies).where(eq(companies.id, member.companyId)).limit(1);
   const team = await db
     .select({
@@ -338,25 +343,38 @@ async function getCompany(req: Request) {
 
 async function updateCompany(req: Request) {
   const { member } = await requireMember(req);
-  if (member.role !== "owner") throw new HttpError(403, "هذا الإجراء متاح لمالك الحساب فقط");
+  assertOwner(member);
   const body = await readJson(req);
   const patch: { name?: string; inviteCode?: string } = {};
+
   if ("name" in body) {
     const name = str(body.name, 120);
     if (name.length < 2) throw new HttpError(422, "اسم الشركة مطلوب");
     patch.name = name;
   }
-  if (body.regenerateInvite) patch.inviteCode = inviteCode();
+
+  if (body.regenerateInvite) {
+    patch.inviteCode = inviteCode();
+    // حذف جميع أخصائيي التوظيف تلقائياً عند تغيير رمز الدعوة لطردهم فوراً ومنع دخولهم بالرمز القديم
+    await db
+      .delete(members)
+      .where(and(eq(members.companyId, member.companyId), eq(members.role, "member")));
+  }
+
+  if (Object.keys(patch).length === 0) {
+    const [current] = await db.select().from(companies).where(eq(companies.id, member.companyId)).limit(1);
+    return json({ company: current });
+  }
+
   const [company] = await db.update(companies).set(patch).where(eq(companies.id, member.companyId)).returning();
   return json({ company });
 }
 
-// حذف أخصائي توظيف / عضو فريق وسحب صلاحيته فوراً (متاح للمالك فقط)
 async function removeMember(req: Request, targetUserId: string) {
   const { member } = await requireMember(req);
-  if (member.role !== "owner") throw new HttpError(403, "هذا الإجراء متاح لمالك الحساب فقط");
+  assertOwner(member);
   if (!targetUserId || targetUserId === member.userId) {
-    throw new HttpError(422, "لا يمكن حذف حساب مالك الشركة");
+    throw new HttpError(422, "لا يمكن حذف حساب مدير الموارد البشرية");
   }
 
   const [target] = await db
@@ -421,8 +439,10 @@ async function updateJob(req: Request, id: string) {
   return json({ job });
 }
 
+// صلاحية حذف الوظيفة حصرية لمدير الموارد البشرية (المالك) فقط
 async function deleteJob(req: Request, id: string) {
   const { member } = await requireMember(req);
+  assertOwner(member);
   await loadJob(member.companyId, id);
   const keys = await db.select({ key: candidates.cvKey }).from(candidates).where(eq(candidates.jobId, id));
   await db.delete(jobs).where(and(eq(jobs.id, id), eq(jobs.companyId, member.companyId)));
@@ -448,7 +468,7 @@ async function getCandidate(req: Request, id: string) {
 }
 
 async function updateCandidate(req: Request, id: string) {
-  const { member } = await requireMember(req);
+  const { user, member } = await requireMember(req);
   await loadCandidate(member.companyId, id);
   const body = await readJson(req);
   const patch: { status?: string; notes?: string; updatedAt: Date } = { updatedAt: new Date() };
@@ -456,7 +476,10 @@ async function updateCandidate(req: Request, id: string) {
     if (!STATUS_VALUES.has(String(body.status))) throw new HttpError(422, "حالة غير صالحة");
     patch.status = String(body.status);
   }
-  if ("notes" in body) patch.notes = str(body.notes, 4000);
+  if ("notes" in body) {
+    const rawNote = str(body.notes, 4000);
+    patch.notes = rawNote;
+  }
   const [candidate] = await db
     .update(candidates)
     .set(patch)
@@ -465,8 +488,10 @@ async function updateCandidate(req: Request, id: string) {
   return json({ candidate: publicCandidate(candidate) });
 }
 
+// صلاحية حذف المتقدم حصرية لمدير الموارد البشرية (المالك) فقط
 async function deleteCandidate(req: Request, id: string) {
   const { member } = await requireMember(req);
+  assertOwner(member);
   const c = await loadCandidate(member.companyId, id);
   await db.delete(candidates).where(eq(candidates.id, c.id));
   await cvStore().delete(c.cvKey).catch(() => {});
@@ -533,7 +558,7 @@ async function apply(req: Request, id: string) {
     throw new HttpError(400, "تعذر قراءة بيانات النموذج");
   }
 
-  if (str(form.get("website"), 200)) return json({ ok: true }, 201); // honeypot
+  if (str(form.get("website"), 200)) return json({ ok: true }, 201);
 
   const fullName = str(form.get("fullName"), 120);
   const email = str(form.get("email"), 160).toLowerCase();
