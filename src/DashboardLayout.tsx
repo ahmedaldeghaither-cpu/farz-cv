@@ -34,6 +34,36 @@ function escapeHtml(val: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
+// استخراج بيانات موعد المقابلة المخزنة في سجل ملاحظات المرشح
+interface ParsedInterview {
+  date: string;
+  time: string;
+  location: string;
+  floor: string;
+}
+
+function parseInterviewSchedule(notes: string | null | undefined): ParsedInterview | null {
+  if (!notes) return null;
+  const lines = notes.split(/\r?\n/).reverse();
+  for (const line of lines) {
+    if (line.includes("دعوة مقابلة") || line.includes("موعد مقابلة")) {
+      const dateMatch = line.match(/التاريخ\s*([^\s|]+)/);
+      const timeMatch = line.match(/الساعة\s*([^|]+)/);
+      const locMatch = line.match(/المقر:\s*([^|]+)/);
+      const floorMatch = line.match(/الدور:\s*([^|]+)/);
+      if (dateMatch || timeMatch) {
+        return {
+          date: (dateMatch?.[1] || "غير محدد").trim(),
+          time: (timeMatch?.[1] || "غير محدد").trim(),
+          location: (locMatch?.[1] || "مقر الشركة").trim(),
+          floor: (floorMatch?.[1] || "").trim(),
+        };
+      }
+    }
+  }
+  return null;
+}
+
 function downloadJobExcelReport(job: any, candidates: any[], companyName: string) {
   const sorted = [...candidates].sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1));
 
@@ -86,6 +116,50 @@ function downloadJobExcelReport(job: any, candidates: any[], companyName: string
   const dateStr = new Date().toISOString().slice(0, 10);
   link.href = url;
   link.download = `تقرير-متقدمين-${safeJobTitle}-${companyName || "فرز"}-${dateStr}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+// تصدير جدول مواعيد المقابلات إلى Excel
+function downloadInterviewsExcel(items: any[], companyName: string) {
+  const headers = [
+    "م",
+    "اسم المرشح",
+    "الوظيفة",
+    "قوة مطابقة CV (%)",
+    "البريد الإلكتروني",
+    "رقم الجوال",
+    "تاريخ المقابلة",
+    "الوقت / الساعة",
+    "مقر المقابلة",
+  ];
+
+  const rows = items.map((item, idx) => [
+    idx + 1,
+    item.candidate.fullName,
+    item.job.title,
+    item.candidate.analysisStatus === "done" ? `${item.candidate.matchScore ?? 0}%` : "—",
+    item.candidate.email,
+    item.candidate.phone,
+    item.schedule?.date || "مجدولة (بدون تاريخ)",
+    item.schedule?.time || "—",
+    item.schedule ? `${item.schedule.location}${item.schedule.floor ? ` - ${item.schedule.floor}` : ""}` : "—",
+  ]);
+
+  const csvContent =
+    "\uFEFF" +
+    [headers, ...rows]
+      .map((row) => row.map(escapeCsvCell).join(";"))
+      .join("\r\n");
+
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const dateStr = new Date().toISOString().slice(0, 10);
+  link.href = url;
+  link.download = `جدول-مواعيد-المقابلات-${companyName || "فرز"}-${dateStr}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -312,7 +386,7 @@ export default function DashboardLayout({
   session: SessionData;
   onRefreshSession: () => Promise<void>;
 }) {
-  const [tab, setTab] = useState<"jobs" | "create" | "company">("jobs");
+  const [tab, setTab] = useState<"jobs" | "interviews" | "create" | "company">("jobs");
   const [jobs, setJobs] = useState<any[]>([]);
   const [selectedJob, setSelectedJob] = useState<any>(null);
   const [candidates, setCandidates] = useState<any[]>([]);
@@ -322,7 +396,6 @@ export default function DashboardLayout({
 
   const isOwner = session.member?.role === "owner";
 
-  // التحقق الدوري من صلاحية جلسة أخصائي التوظيف لطرده تلقائياً فور تغيير الرمز أو حذفه من المدير
   useEffect(() => {
     if (isOwner || !getStaffToken()) return;
     const interval = setInterval(() => {
@@ -345,11 +418,16 @@ export default function DashboardLayout({
     loadJobs();
   }, [loadJobs]);
 
-  const openJob = useCallback(async (job: any) => {
+  const openJob = useCallback(async (job: any, preselectCandidate?: any) => {
+    setTab("jobs");
     setSelectedJob(job);
-    setSelectedCandidate(null);
+    setSelectedCandidate(preselectCandidate || null);
     const data = await apiFetch<{ candidates: any[] }>(`/jobs/${job.id}/candidates`);
     setCandidates(data.candidates);
+    if (preselectCandidate) {
+      const fresh = data.candidates.find((c) => c.id === preselectCandidate.id);
+      if (fresh) setSelectedCandidate(fresh);
+    }
   }, []);
 
   useEffect(() => {
@@ -386,12 +464,18 @@ export default function DashboardLayout({
             </div>
           </div>
         </div>
-        <div className="flex-gap">
+        <div className="flex-gap" style={{ flexWrap: "wrap" }}>
           <button
             className={`btn btn-sm ${tab === "jobs" ? "btn-primary" : "btn-outline"}`}
             onClick={() => { setTab("jobs"); setSelectedJob(null); loadJobs(); }}
           >
             الوظائف ({jobs.length})
+          </button>
+          <button
+            className={`btn btn-sm ${tab === "interviews" ? "btn-primary" : "btn-outline"}`}
+            onClick={() => { setTab("interviews"); setSelectedJob(null); }}
+          >
+            📅 جدول المقابلات
           </button>
           <button
             className={`btn btn-sm ${tab === "create" ? "btn-primary" : "btn-outline"}`}
@@ -412,6 +496,14 @@ export default function DashboardLayout({
       </header>
 
       <main className="container">
+        {tab === "interviews" && (
+          <InterviewsScheduleView
+            jobs={jobs}
+            companyName={session.company?.name || ""}
+            onOpenCandidate={(job, candidate) => openJob(job, candidate)}
+          />
+        )}
+
         {tab === "create" && (
           <CreateJobForm
             onCreated={() => {
@@ -502,6 +594,278 @@ export default function DashboardLayout({
           />
         )}
       </main>
+    </div>
+  );
+}
+
+// صفحة جدول مواعيد المقابلات الشامل
+function InterviewsScheduleView({
+  jobs,
+  companyName,
+  onOpenCandidate,
+}: {
+  jobs: any[];
+  companyName: string;
+  onOpenCandidate: (job: any, candidate: any) => void;
+}) {
+  const [items, setItems] = useState<Array<{ job: any; candidate: any; schedule: ParsedInterview | null }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [jobFilter, setJobFilter] = useState<string>("ALL");
+
+  // نموذج إضافة / تعديل موعد مقابلة مباشرة من الجدول
+  const [allCandidates, setAllCandidates] = useState<Array<{ job: any; candidate: any }>>([]);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [pickedCandidateId, setPickedCandidateId] = useState("");
+  const [newDate, setNewDate] = useState("");
+  const [newTime, setNewTime] = useState("");
+  const [newLocation, setNewLocation] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const loadAllInterviews = useCallback(async () => {
+    setLoading(true);
+    try {
+      const results = await Promise.all(
+        jobs.map(async (job) => {
+          const res = await apiFetch<{ candidates: any[] }>(`/jobs/${job.id}/candidates`);
+          return res.candidates.map((candidate) => ({ job, candidate }));
+        }),
+      );
+      const flat = results.flat();
+      setAllCandidates(flat);
+
+      const scheduled = flat
+        .filter(({ candidate }) => candidate.status === "interview" || parseInterviewSchedule(candidate.notes) !== null)
+        .map(({ job, candidate }) => ({
+          job,
+          candidate,
+          schedule: parseInterviewSchedule(candidate.notes),
+        }))
+        .sort((a, b) => {
+          const da = a.schedule?.date || "9999-99-99";
+          const db = b.schedule?.date || "9999-99-99";
+          return da.localeCompare(db);
+        });
+
+      setItems(scheduled);
+    } finally {
+      setLoading(false);
+    }
+  }, [jobs]);
+
+  useEffect(() => {
+    loadAllInterviews();
+  }, [loadAllInterviews]);
+
+  const filteredItems = jobFilter === "ALL" ? items : items.filter((i) => i.job.id === jobFilter);
+
+  async function handleSaveQuickSchedule(e: React.FormEvent) {
+    e.preventDefault();
+    const target = allCandidates.find((x) => x.candidate.id === pickedCandidateId);
+    if (!target) return;
+    setSaving(true);
+    try {
+      const logEntry = `📅 موعد مقابلة: التاريخ ${newDate} | الساعة ${newTime} | المقر: ${newLocation || "مقر الشركة"}`;
+      const updatedNotes = target.candidate.notes ? `${target.candidate.notes}\n${logEntry}` : logEntry;
+      await apiFetch(`/candidates/${target.candidate.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "interview", notes: updatedNotes }),
+      });
+      setShowAddModal(false);
+      setPickedCandidateId("");
+      setNewDate("");
+      setNewTime("");
+      setNewLocation("");
+      await loadAllInterviews();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="flex-between" style={{ flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <h2 style={{ margin: "0 0 4px" }}>📅 جدول مواعيد المقابلات الشخصية</h2>
+            <div className="text-muted" style={{ fontSize: 13 }}>
+              يعرض جميع المرشحين المجدولة مقابلاتهم مع قوة تطابق السيرة الذاتية والبريد الإلكتروني وموعد المقابلة
+            </div>
+          </div>
+          <div className="flex-gap" style={{ flexWrap: "wrap" }}>
+            <select
+              className="select"
+              style={{ width: "auto", minWidth: 180 }}
+              value={jobFilter}
+              onChange={(e) => setJobFilter(e.target.value)}
+            >
+              <option value="ALL">جميع الوظائف ({items.length})</option>
+              {jobs.map((j) => (
+                <option key={j.id} value={j.id}>{j.title}</option>
+              ))}
+            </select>
+            {allCandidates.length > 0 && (
+              <button className="btn btn-primary btn-sm" onClick={() => setShowAddModal((v) => !v)}>
+                + جدولة مقابلة لمرشح
+              </button>
+            )}
+            {filteredItems.length > 0 && (
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={() => downloadInterviewsExcel(filteredItems, companyName)}
+              >
+                📊 تصدير الجدول (Excel)
+              </button>
+            )}
+          </div>
+        </div>
+
+        {showAddModal && (
+          <form
+            onSubmit={handleSaveQuickSchedule}
+            style={{
+              marginTop: 16,
+              padding: 16,
+              borderRadius: 10,
+              background: "var(--bg)",
+              border: "1px solid var(--border)",
+            }}
+          >
+            <div className="flex-between" style={{ marginBottom: 10 }}>
+              <strong>إضافة موعد مقابلة إلى الجدول</strong>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowAddModal(false)}>
+                إغلاق
+              </button>
+            </div>
+            <div className="grid-2">
+              <div className="field">
+                <label className="label">اختر المرشح *</label>
+                <select
+                  className="select"
+                  required
+                  value={pickedCandidateId}
+                  onChange={(e) => setPickedCandidateId(e.target.value)}
+                >
+                  <option value="">-- اختر مرشحاً --</option>
+                  {allCandidates.map(({ job, candidate }) => (
+                    <option key={candidate.id} value={candidate.id}>
+                      {candidate.fullName} — ({job.title}) — تطابق {candidate.matchScore ?? 0}%
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label className="label">تاريخ المقابلة *</label>
+                <input
+                  className="input"
+                  type="date"
+                  required
+                  value={newDate}
+                  onChange={(e) => setNewDate(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="grid-2">
+              <div className="field">
+                <label className="label">الساعة / الوقت *</label>
+                <input
+                  className="input"
+                  required
+                  placeholder="مثال: 11:00 صباحاً"
+                  value={newTime}
+                  onChange={(e) => setNewTime(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="label">مقر المقابلة / الرابط *</label>
+                <input
+                  className="input"
+                  required
+                  placeholder="مثال: مقر الشركة - الدور الثاني / اجتماع أونلاين"
+                  value={newLocation}
+                  onChange={(e) => setNewLocation(e.target.value)}
+                />
+              </div>
+            </div>
+            <button className="btn btn-primary btn-sm" disabled={saving}>
+              {saving ? "جاري الحفظ..." : "✓ حفظ في جدول المقابلات"}
+            </button>
+          </form>
+        )}
+      </div>
+
+      <div className="card" style={{ overflowX: "auto" }}>
+        {loading ? (
+          <p className="text-muted">جاري تحميل جدول المقابلات...</p>
+        ) : filteredItems.length === 0 ? (
+          <div style={{ textAlign: "center", padding: 36 }}>
+            <h3 style={{ marginTop: 0 }}>لا توجد مقابلات مجدولة حالياً</h3>
+            <p className="text-muted">
+              يمكنك جدولة مقابلة من الزر أعلاه أو من خلال زر <strong>«📅 دعوة للمقابلة (واتساب)»</strong> داخل بطاقة أي مرشح لتظهر تلقائياً هنا.
+            </p>
+          </div>
+        ) : (
+          <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "right", fontSize: 14 }}>
+            <thead>
+              <tr style={{ borderBottom: "2px solid var(--border)", background: "var(--bg)" }}>
+                <th style={{ padding: "12px 10px" }}>#</th>
+                <th style={{ padding: "12px 10px" }}>اسم المرشح</th>
+                <th style={{ padding: "12px 10px" }}>الوظيفة</th>
+                <th style={{ padding: "12px 10px" }}>قوة مطابقة CV</th>
+                <th style={{ padding: "12px 10px" }}>البريد الإلكتروني</th>
+                <th style={{ padding: "12px 10px" }}>موعد المقابلة</th>
+                <th style={{ padding: "12px 10px" }}>إجراء</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredItems.map(({ job, candidate, schedule }, idx) => {
+                const score = candidate.matchScore ?? 0;
+                return (
+                  <tr key={candidate.id} style={{ borderBottom: "1px solid var(--border)" }}>
+                    <td style={{ padding: "12px 10px", fontWeight: 600 }}>{idx + 1}</td>
+                    <td style={{ padding: "12px 10px" }}>
+                      <strong>{candidate.fullName}</strong>
+                      <div className="text-muted" style={{ fontSize: 12 }} dir="ltr">{candidate.phone}</div>
+                    </td>
+                    <td style={{ padding: "12px 10px" }}>{job.title}</td>
+                    <td style={{ padding: "12px 10px" }}>
+                      {candidate.analysisStatus === "done" ? (
+                        <span className={`badge ${score >= 75 ? "badge-success" : score >= 50 ? "badge-warning" : "badge-danger"}`}>
+                          {score}%
+                        </span>
+                      ) : (
+                        <span className="badge badge-neutral">قيد التحليل</span>
+                      )}
+                    </td>
+                    <td style={{ padding: "12px 10px" }} dir="ltr">{candidate.email}</td>
+                    <td style={{ padding: "12px 10px" }}>
+                      {schedule ? (
+                        <div>
+                          <div style={{ fontWeight: 700, color: "var(--primary)" }}>
+                            📅 {schedule.date} — ⏰ {schedule.time}
+                          </div>
+                          <div className="text-muted" style={{ fontSize: 12 }}>
+                            📍 {schedule.location}{schedule.floor ? ` (${schedule.floor})` : ""}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="badge badge-warning">مدعو للمقابلة (لم يُحدد الوقت)</span>
+                      )}
+                    </td>
+                    <td style={{ padding: "12px 10px" }}>
+                      <button
+                        className="btn btn-outline btn-sm"
+                        onClick={() => onOpenCandidate(job, candidate)}
+                      >
+                        ملف المرشح
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }
