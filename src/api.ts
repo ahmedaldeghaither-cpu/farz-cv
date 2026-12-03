@@ -40,6 +40,9 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}): P
   if (!res.ok) {
     if (res.status === 401 && staffToken) {
       setStaffToken(null);
+      if (window.location.pathname.startsWith("/dashboard")) {
+        window.location.href = "/login?revoked=1";
+      }
     }
     throw new Error(data?.error || `خطأ في الطلب (${res.status})`);
   }
