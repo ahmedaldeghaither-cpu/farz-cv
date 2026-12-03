@@ -21,6 +21,292 @@ function formatSaudiWhatsAppPhone(rawPhone: string): string {
   return digits;
 }
 
+function escapeCsvCell(val: unknown): string {
+  const str = String(val ?? "").replace(/\r?\n/g, " | ");
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function escapeHtml(val: unknown): string {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// تصدير تقرير شامل لجميع المتقدمين بصيغة CSV متوافقة تماماً مع Excel العربي
+function downloadJobExcelReport(job: any, candidates: any[], companyName: string) {
+  const sorted = [...candidates].sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1));
+
+  const headers = [
+    "الترتيب",
+    "الاسم الكامل",
+    "رقم الجوال",
+    "البريد الإلكتروني",
+    "الجنسية",
+    "حالة الطلب",
+    "نسبة التطابق (%)",
+    "سنوات الخبرة",
+    "المؤهل العلمي",
+    "المسمى الوظيفي الحالي",
+    "المهارات المتوفرة",
+    "المهارات المفقودة",
+    "أبرز نقاط القوة",
+    "أبرز نقاط الضعف / الملاحظات",
+    "ملاحظات فريق التوظيف",
+  ];
+
+  const rows = sorted.map((c, index) => [
+    index + 1,
+    c.fullName,
+    c.phone,
+    c.email,
+    nationalityLabel(c.nationality),
+    statusLabel(c.status),
+    c.analysisStatus === "done" ? `${c.matchScore ?? 0}%` : "قيد التحليل",
+    c.yearsExperience != null ? `${c.yearsExperience} سنوات` : "غير محدد",
+    c.educationSummary || "—",
+    c.currentTitle || "—",
+    (c.matchedSkills || []).join("، "),
+    (c.missingSkills || []).join("، "),
+    (c.strengths || []).join(" | "),
+    (c.redFlags || []).join(" | "),
+    c.notes || "",
+  ]);
+
+  const csvContent =
+    "\uFEFF" +
+    [headers, ...rows]
+      .map((row) => row.map(escapeCsvCell).join(","))
+      .join("\r\n");
+
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const safeJobTitle = (job.title || "وظيفة").replace(/[\\/:*?"<>|]/g, "-");
+  const dateStr = new Date().toISOString().slice(0, 10);
+  link.href = url;
+  link.download = `تقرير-متقدمين-${safeJobTitle}-${companyName || "فرز"}-${dateStr}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+// إنشاء تقرير تقييم تنفيذي نظيف للمرشح قابل للحفظ كـ PDF أو الطباعة فوراً
+function openCandidatePdfReport(job: any, candidate: any, companyName: string) {
+  const reportWindow = window.open("", "_blank", "width=900,height=850");
+  if (!reportWindow) return;
+
+  const dateStr = new Date().toLocaleDateString("ar-SA", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+
+  const strengthsHtml = (candidate.strengths || []).length
+    ? `<ul>${candidate.strengths.map((s: string) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`
+    : `<p class="muted">لا توجد نقاط قوة مسجلة.</p>`;
+
+  const redFlagsHtml = (candidate.redFlags || []).length
+    ? `<ul>${candidate.redFlags.map((r: string) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>`
+    : `<p class="muted">لا توجد ملاحظات سلبية جوهرية.</p>`;
+
+  const matchedSkillsHtml = (candidate.matchedSkills || []).length
+    ? candidate.matchedSkills.map((s: string) => `<span class="tag tag-green">${escapeHtml(s)}</span>`).join(" ")
+    : `<span class="muted">—</span>`;
+
+  const missingSkillsHtml = (candidate.missingSkills || []).length
+    ? candidate.missingSkills.map((s: string) => `<span class="tag tag-red">${escapeHtml(s)}</span>`).join(" ")
+    : `<span class="muted">لا يوجد</span>`;
+
+  const questionsHtml = (candidate.interviewQuestions || []).length
+    ? `<div class="section">
+        <h3>أسئلة المقابلة المقترحة</h3>
+        ${candidate.interviewQuestions
+          .map(
+            (q: any, idx: number) => `
+          <div class="q-box">
+            <div><strong>${idx + 1}. ${escapeHtml(q.question)}</strong></div>
+            <div class="muted" style="font-size:12px;margin-top:4px;">الهدف: ${escapeHtml(q.purpose)}</div>
+          </div>`
+          )
+          .join("")}
+      </div>`
+    : "";
+
+  const html = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>تقرير تقييم مرشح - ${escapeHtml(candidate.fullName)}</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+      color: #1e293b;
+      background: #fff;
+      margin: 0;
+      padding: 32px 40px;
+      line-height: 1.65;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 16px;
+      margin-bottom: 24px;
+    }
+    .header h1 { margin: 0; font-size: 22px; color: #0f172a; }
+    .header .meta { text-align: left; font-size: 13px; color: #475569; }
+    .score-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 16px 20px;
+      margin-bottom: 20px;
+    }
+    .score-num {
+      font-size: 28px;
+      font-weight: 800;
+      color: ${(candidate.matchScore ?? 0) >= 75 ? "#15803d" : (candidate.matchScore ?? 0) >= 50 ? "#b45309" : "#b91c1c"};
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .info-card {
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 14px;
+    }
+    .info-card span { color: #64748b; display: block; font-size: 12px; }
+    .section { margin-bottom: 20px; }
+    .section h3 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      color: #0f172a;
+      border-right: 4px solid #2563eb;
+      padding-right: 10px;
+    }
+    ul { margin: 6px 0; padding-right: 22px; }
+    li { margin-bottom: 5px; font-size: 14px; }
+    .tag {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      margin: 2px 0 2px 6px;
+      font-weight: 600;
+    }
+    .tag-green { background: #dcfce7; color: #166534; }
+    .tag-red { background: #fee2e2; color: #991b1b; }
+    .q-box {
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 8px;
+      background: #fafafa;
+    }
+    .muted { color: #64748b; }
+    .footer {
+      margin-top: 32px;
+      padding-top: 12px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 12px;
+      color: #64748b;
+      display: flex;
+      justify-content: space-between;
+    }
+    @media print {
+      .no-print { display: none; }
+      body { padding: 16px 24px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print" style="margin-bottom:16px;text-align:left;">
+    <button onclick="window.print()" style="background:#2563eb;color:#fff;border:none;padding:10px 18px;border-radius:8px;cursor:pointer;font-weight:bold;">
+      🖨️ طباعة / حفظ كملف PDF
+    </button>
+  </div>
+
+  <div class="header">
+    <div>
+      <h1>بطاقة تقييم مرشح للتوظيف</h1>
+      <div class="muted">${escapeHtml(companyName || "منصة فرز")} · الوظيفة: <strong>${escapeHtml(job.title)}</strong></div>
+    </div>
+    <div class="meta">
+      <div>تاريخ التقرير: ${escapeHtml(dateStr)}</div>
+      <div>حالة الطلب: <strong>${escapeHtml(statusLabel(candidate.status))}</strong></div>
+    </div>
+  </div>
+
+  <div class="score-banner">
+    <div>
+      <div style="font-size:18px;font-weight:700;">${escapeHtml(candidate.fullName)}</div>
+      <div class="muted" style="font-size:13px;">${escapeHtml(candidate.currentTitle || job.title)}</div>
+    </div>
+    <div style="text-align:left;">
+      <div class="muted" style="font-size:12px;">نسبة التطابق الكلية</div>
+      <div class="score-num">${candidate.matchScore ?? 0}%</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="info-card"><span>رقم الجوال</span><strong dir="ltr">${escapeHtml(candidate.phone)}</strong></div>
+    <div class="info-card"><span>البريد الإلكتروني</span><strong>${escapeHtml(candidate.email)}</strong></div>
+    <div class="info-card"><span>الجنسية</span><strong>${escapeHtml(nationalityLabel(candidate.nationality))}</strong></div>
+    <div class="info-card"><span>الخبرة والمؤهل</span><strong>${candidate.yearsExperience != null ? `${candidate.yearsExperience} سنوات خبرة` : "غير محدد"} · ${escapeHtml(candidate.educationSummary || "—")}</strong></div>
+  </div>
+
+  <div class="section">
+    <h3>ملخص التقييم الآلي</h3>
+    <p style="margin:0;font-size:14px;background:#f8fafc;padding:12px;border-radius:8px;">${escapeHtml(candidate.summary || "—")}</p>
+  </div>
+
+  <div class="section">
+    <h3>أبرز نقاط القوة</h3>
+    ${strengthsHtml}
+  </div>
+
+  <div class="section">
+    <h3 style="border-color:#dc2626;">أبرز نقاط الضعف والتنبيهات</h3>
+    ${redFlagsHtml}
+  </div>
+
+  <div class="section">
+    <h3>تحليل المهارات</h3>
+    <div style="margin-bottom:8px;"><strong>المهارات المتوفرة:</strong> ${matchedSkillsHtml}</div>
+    <div><strong>المهارات المفقودة:</strong> ${missingSkillsHtml}</div>
+  </div>
+
+  ${questionsHtml}
+
+  ${
+    candidate.notes
+      ? `<div class="section"><h3>ملاحظات فريق التوظيف</h3><p style="margin:0;font-size:14px;white-space:pre-line;">${escapeHtml(candidate.notes)}</p></div>`
+      : ""
+  }
+
+  <div class="footer">
+    <span>تم إنشاء هذا التقرير آلياً عبر نظام فرز السير الذاتية</span>
+    <span>سري — للاستخدام الداخلي لفريق التوظيف</span>
+  </div>
+</body>
+</html>`;
+
+  reportWindow.document.open();
+  reportWindow.document.write(html);
+  reportWindow.document.close();
+}
+
 export default function DashboardLayout({
   session,
   onRefreshSession,
@@ -345,7 +631,6 @@ function JobCandidatesView({
   const [notes, setNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
 
-  // حالة نافذة دعوة المقابلة عبر واتساب
   const [showInviteBox, setShowInviteBox] = useState(false);
   const [interviewDate, setInterviewDate] = useState("");
   const [interviewTime, setInterviewTime] = useState("");
@@ -404,10 +689,8 @@ function JobCandidatesView({
     const text = encodeURIComponent(messageLines.join("\n"));
     const waUrl = `https://wa.me/${waPhone}?text=${text}`;
 
-    // فتح محادثة واتساب فوراً
     window.open(waUrl, "_blank", "noopener,noreferrer");
 
-    // تحديث حالة المرشح إلى "مقابلة" وحفظ تفاصيل الموعد في الملاحظات تلقائياً
     const logEntry = `📅 تم إرسال دعوة مقابلة (واتساب): التاريخ ${interviewDate} | الساعة ${interviewTime} | المقر: ${companyLocation}${officeFloor.trim() ? ` | الدور: ${officeFloor.trim()}` : ""}`;
     const updatedNotes = notes ? `${notes}\n${logEntry}` : logEntry;
 
@@ -421,21 +704,29 @@ function JobCandidatesView({
       onRefreshCandidates();
       setShowInviteBox(false);
     } catch {
-      // في حال فشل التحديث التلقائي يبقى رابط واتساب مفتوحاً بنجاح
+      // يظل رابط الواتساب مفتوحاً بنجاح
     }
   }
 
   return (
     <div>
       <div className="card" style={{ marginBottom: 16 }}>
-        <div className="flex-between">
+        <div className="flex-between" style={{ flexWrap: "wrap", gap: 10 }}>
           <div>
             <button className="btn btn-outline btn-sm" onClick={onBack} style={{ marginBottom: 8 }}>
               → العودة للوظائف
             </button>
             <h2 style={{ margin: 0 }}>{job.title}</h2>
           </div>
-          <div className="flex-gap">
+          <div className="flex-gap" style={{ flexWrap: "wrap" }}>
+            {candidates.length > 0 && (
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => downloadJobExcelReport(job, candidates, companyName)}
+              >
+                📊 تصدير تقرير المتقدمين (Excel)
+              </button>
+            )}
             <button className="btn btn-outline btn-sm" onClick={onCopyLink}>
               {copied ? "✓ تم نسخ رابط التقديم" : "نسخ رابط التقديم للمرشحين"}
             </button>
@@ -500,16 +791,26 @@ function JobCandidatesView({
 
         {selectedCandidate && (
           <div className="card">
-            <div className="flex-between" style={{ marginBottom: 12 }}>
+            <div className="flex-between" style={{ marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
               <div>
                 <h2 style={{ margin: 0 }}>{selectedCandidate.fullName}</h2>
                 <div className="text-muted" style={{ fontSize: 13 }}>
                   {selectedCandidate.email} · {selectedCandidate.phone} · {nationalityLabel(selectedCandidate.nationality)}
                 </div>
               </div>
-              <a className="btn btn-outline btn-sm" href={`/api/candidates/${selectedCandidate.id}/cv`} target="_blank" rel="noreferrer">
-                تحميل السيرة الذاتية (PDF)
-              </a>
+              <div className="flex-gap" style={{ flexWrap: "wrap" }}>
+                {selectedCandidate.analysisStatus === "done" && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => openCandidatePdfReport(job, selectedCandidate, companyName)}
+                  >
+                    📄 تنزيل تقرير المرشح (PDF)
+                  </button>
+                )}
+                <a className="btn btn-outline btn-sm" href={`/api/candidates/${selectedCandidate.id}/cv`} target="_blank" rel="noreferrer">
+                  السيرة الذاتية (PDF)
+                </a>
+              </div>
             </div>
 
             <div className="flex-gap" style={{ marginBottom: 16, flexWrap: "wrap" }}>
