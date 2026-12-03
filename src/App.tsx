@@ -5,7 +5,7 @@ import {
   OnboardingPage,
   LicenseAdminPage,
 } from "./AuthPages";
-import DashboardApp from "./DashboardApp";
+import DashboardApp from "./DashboardLayout";
 import ApplyPage from "./ApplyPage";
 
 export default function App() {
