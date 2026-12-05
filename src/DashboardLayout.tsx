@@ -213,7 +213,6 @@ function downloadDecisionsExcel(items: Array<{ job: any; candidate: any }>, comp
   URL.revokeObjectURL(url);
 }
 
-// تصدير سجل المقبولين والمرفوضين كملف PDF احترافي للطباعة أو الحفظ
 function openDecisionsBoardPdf(
   items: Array<{ job: any; candidate: any }>,
   companyName: string,
@@ -891,6 +890,66 @@ function DecisionConfirmModal({
   );
 }
 
+// الشعار الرسمي لمنصة فرز (الطبقات المتدرجة الثلاث مع علامة الصح + كلمة فرز)
+function FarzBrandLogo({ height = 38 }: { height?: number }) {
+  return (
+    <svg
+      height={height}
+      viewBox="0 0 230 88"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      style={{ display: "block", flexShrink: 0 }}
+      aria-label="شعار فرز"
+    >
+      {/* الطبقة السفلية الفاتحة */}
+      <path
+        d="M14 55 L46 70 L78 55 L69 50.5 L46 61.5 L23 50.5 Z"
+        fill="#8FC5BD"
+      />
+      {/* الطبقة الوسطى */}
+      <path
+        d="M14 43 L46 58 L78 43 L69 38.5 L46 49.5 L23 38.5 Z"
+        fill="#2E867B"
+      />
+      {/* الطبقة العلوية الداكنة */}
+      <path
+        d="M46 13 L78 29 L46 45 L14 29 Z"
+        fill="#0A685E"
+      />
+      {/* علامة الصح البيضاء داخل الطبقة العلوية */}
+      <path
+        d="M35 28.5 L43 35.5 L58 22.5"
+        stroke="#FFFFFF"
+        strokeWidth="4.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* الفاصل العمودي */}
+      <line
+        x1="96"
+        y1="20"
+        x2="96"
+        y2="68"
+        stroke="#CBD5E1"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
+      {/* كلمة فرز */}
+      <text
+        x="162"
+        y="57"
+        textAnchor="middle"
+        fill="#0A685E"
+        fontFamily="'Segoe UI', Tahoma, Arial, sans-serif"
+        fontWeight="900"
+        fontSize="44"
+      >
+        فرز
+      </text>
+    </svg>
+  );
+}
+
 export default function DashboardLayout({
   session,
   onRefreshSession,
@@ -970,33 +1029,44 @@ export default function DashboardLayout({
 
   return (
     <div>
+      <style>{`
+        @keyframes farzSlideRightToLeft {
+          0% {
+            opacity: 0;
+            transform: translateX(100%);
+          }
+          65% {
+            opacity: 1;
+            transform: translateX(-10px);
+          }
+          100% {
+            opacity: 1;
+            transform: translateX(0);
+          }
+        }
+        @keyframes farzTextSweep {
+          0% {
+            opacity: 0;
+            transform: translateX(50px);
+          }
+          100% {
+            opacity: 1;
+            transform: translateX(0);
+          }
+        }
+        .farz-welcome-banner {
+          animation: farzSlideRightToLeft 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .farz-welcome-text {
+          animation: farzTextSweep 1.25s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both;
+        }
+      `}</style>
+
       <header className="navbar">
-        <div className="brand">
-          <div
-            className="brand-logo"
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              background: "linear-gradient(135deg, #0f766e 0%, #115e59 100%)",
-              color: "#fff",
-              display: "grid",
-              placeItems: "center",
-              fontWeight: 800,
-              fontSize: 20,
-              boxShadow: "0 4px 12px rgba(15, 118, 110, 0.25)",
-            }}
-          >
-            ف
-          </div>
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <strong>فرز</strong>
-              <span style={{ fontSize: 11, fontWeight: 700, color: "#0f766e", background: "#ccfbf1", padding: "1px 7px", borderRadius: 999 }}>
-                FARZ
-              </span>
-              <span>— {session.company?.name}</span>
-            </div>
+        <div className="brand" style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <FarzBrandLogo height={40} />
+          <div style={{ borderRight: "1px solid var(--border)", paddingRight: 12 }}>
+            <div style={{ fontWeight: 700, color: "#0f172a" }}>{session.company?.name}</div>
             <div className="text-muted" style={{ fontSize: 12 }}>
               {isOwner ? `مدير الموارد البشرية (${currentActorName})` : `أخصائي توظيف: ${currentActorName}`}
             </div>
@@ -1041,55 +1111,57 @@ export default function DashboardLayout({
         </div>
       </header>
 
-      <main className="container">
+      <main className="container" style={{ overflowX: "hidden" }}>
+        {/* الرسالة الترحيبية بشعار فرز الرسمي — تأتي تدريجياً من أقصى اليمين إلى الشمال */}
         <div
+          className="farz-welcome-banner"
           style={{
-            background: "linear-gradient(135deg, #0f766e 0%, #134e4a 100%)",
-            color: "#ffffff",
+            background: "linear-gradient(135deg, #f0fdfa 0%, #ffffff 55%, #ccfbf1 100%)",
+            border: "1px solid #99f6e4",
+            borderRight: "6px solid #0A685E",
             borderRadius: 14,
-            padding: "16px 22px",
+            padding: "14px 22px",
             marginBottom: 18,
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
             flexWrap: "wrap",
-            gap: 12,
-            boxShadow: "0 8px 20px rgba(15, 118, 110, 0.16)",
+            gap: 14,
+            boxShadow: "0 8px 22px rgba(10, 104, 94, 0.08)",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
             <div
               style={{
-                width: 48,
-                height: 48,
+                background: "#ffffff",
+                padding: "6px 12px",
                 borderRadius: 12,
-                background: "rgba(255, 255, 255, 0.16)",
-                border: "1px solid rgba(255, 255, 255, 0.32)",
-                display: "grid",
-                placeItems: "center",
-                fontSize: 24,
-                fontWeight: 900,
+                border: "1px solid #e2e8f0",
+                boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
               }}
             >
-              ف
+              <FarzBrandLogo height={44} />
             </div>
-            <div>
-              <div style={{ fontSize: 18, fontWeight: 800 }}>
+            <div className="farz-welcome-text">
+              <div style={{ fontSize: 19, fontWeight: 800, color: "#0A685E" }}>
                 أهلاً بكم في فرز · <span dir="ltr">Welcome to Farz</span>
               </div>
-              <div style={{ fontSize: 13, opacity: 0.9, marginTop: 2 }}>
+              <div style={{ fontSize: 13, color: "#334155", marginTop: 3 }}>
                 منصة فرز السير الذاتية وإدارة التوظيف بالذكاء الاصطناعي ·{" "}
-                <span dir="ltr">AI-Powered CV Screening & Recruitment System</span>
+                <span dir="ltr" style={{ color: "#475569" }}>
+                  AI-Powered CV Screening & Recruitment System
+                </span>
               </div>
             </div>
           </div>
           <div
             style={{
-              background: "rgba(255, 255, 255, 0.14)",
-              padding: "6px 14px",
+              background: "#0A685E",
+              color: "#ffffff",
+              padding: "7px 16px",
               borderRadius: 999,
               fontSize: 13,
-              fontWeight: 600,
+              fontWeight: 700,
             }}
           >
             {session.company?.name}
