@@ -1,85 +1,134 @@
-import React, { useState, useEffect } from "react";
-import {
-  LoginPage,
-  SignupPage,
-  OnboardingPage,
-  LicenseAdminPage,
-} from "./AuthPages";
-import DashboardApp from "./DashboardLayout";
+import React, { useCallback, useEffect, useState } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { apiFetch } from "./api";
 import ApplyPage from "./ApplyPage";
+import {
+  LicenseAdminPage,
+  LoginPage,
+  OnboardingPage,
+  SignupPage,
+} from "./AuthPages";
+import DashboardLayout from "./DashboardLayout";
+
+export interface SessionData {
+  authenticated: boolean;
+  user?: {
+    id: string;
+    email: string;
+    name?: string;
+  } | null;
+  company?: {
+    id: string;
+    name: string;
+    inviteCode?: string;
+  } | null;
+  member?: {
+    role: "owner" | "recruiter" | string;
+    name?: string;
+  } | null;
+}
 
 export default function App() {
-  const [pathname, setPathname] = useState<string>(window.location.pathname);
+  const [session, setSession] = useState<SessionData | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const handlePopState = () => {
-      setPathname(window.location.pathname);
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
+  const refreshSession = useCallback(async () => {
+    try {
+      const data = await apiFetch<SessionData>("/session");
+      setSession(data);
+    } catch {
+      setSession({ authenticated: false, user: null, company: null, member: null });
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // 1. بوابة مالك المنصة السرية لإصدار التراخيص (تعمل مباشرة دون اشتراط تسجيل دخول)
-  if (pathname === "/license-admin" || pathname === "/license-admin/") {
-    return <LicenseAdminPage />;
-  }
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
 
-  // 2. صفحة التقديم العامة للمرشحين
-  if (pathname.startsWith("/apply")) {
-    return <ApplyPage />;
-  }
+  return (
+    <BrowserRouter>
+      <Routes>
+        {/* 1. بوابة مالك المنصة السرية لإصدار التراخيص */}
+        <Route path="/license-admin" element={<LicenseAdminPage />} />
 
-  // 3. التحقق من الجلسة الحالية للمستخدم
-  const token = localStorage.getItem("farz_token");
-  const companyId = localStorage.getItem("farz_company_id");
+        {/* 2. صفحة التقديم العامة للمرشحين */}
+        <Route path="/apply/:jobId" element={<ApplyPage />} />
 
-  // 4. صفحات المصادقة والتفعيل
-  if (pathname === "/signup") {
-    if (token && companyId) {
-      window.history.replaceState({}, "", "/dashboard");
-      return <DashboardApp />;
-    }
-    return <SignupPage />;
-  }
+        {/* 3. تسجيل الدخول */}
+        <Route
+          path="/login"
+          element={
+            loading ? (
+              <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
+                <p className="text-muted">جاري التحميل...</p>
+              </div>
+            ) : session?.authenticated && session?.company ? (
+              <Navigate to="/dashboard" replace />
+            ) : session?.authenticated && !session?.company ? (
+              <Navigate to="/onboarding" replace />
+            ) : (
+              <LoginPage onSuccess={refreshSession} />
+            )
+          }
+        />
 
-  if (pathname === "/onboarding") {
-    if (!token) {
-      window.history.replaceState({}, "", "/login");
-      return <LoginPage />;
-    }
-    if (companyId) {
-      window.history.replaceState({}, "", "/dashboard");
-      return <DashboardApp />;
-    }
-    return <OnboardingPage />;
-  }
+        {/* 4. تفعيل حساب شركة جديدة */}
+        <Route
+          path="/signup"
+          element={
+            loading ? (
+              <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
+                <p className="text-muted">جاري التحميل...</p>
+              </div>
+            ) : session?.authenticated && session?.company ? (
+              <Navigate to="/dashboard" replace />
+            ) : (
+              <SignupPage onSuccess={refreshSession} />
+            )
+          }
+        />
 
-  if (pathname === "/login") {
-    if (token && companyId) {
-      window.history.replaceState({}, "", "/dashboard");
-      return <DashboardApp />;
-    }
-    if (token && !companyId) {
-      window.history.replaceState({}, "", "/onboarding");
-      return <OnboardingPage />;
-    }
-    return <LoginPage />;
-  }
+        {/* 5. إدخال مفتاح الترخيص وإعداد الشركة */}
+        <Route
+          path="/onboarding"
+          element={
+            loading ? (
+              <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
+                <p className="text-muted">جاري التحميل...</p>
+              </div>
+            ) : !session?.authenticated ? (
+              <Navigate to="/login" replace />
+            ) : session?.company ? (
+              <Navigate to="/dashboard" replace />
+            ) : (
+              <OnboardingPage user={session.user} onComplete={refreshSession} />
+            )
+          }
+        />
 
-  // 5. لوحة التحكم الرئيسية أو أي مسار آخر
-  if (!token) {
-    if (pathname !== "/login") {
-      window.history.replaceState({}, "", "/login");
-    }
-    return <LoginPage />;
-  }
+        {/* 6. لوحة التحكم الرئيسية */}
+        <Route
+          path="/dashboard/*"
+          element={
+            loading ? (
+              <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
+                <p className="text-muted">جاري تحميل لوحة التحكم...</p>
+              </div>
+            ) : !session?.authenticated ? (
+              <Navigate to="/login" replace />
+            ) : !session?.company ? (
+              <Navigate to="/onboarding" replace />
+            ) : (
+              <DashboardLayout session={session} onRefreshSession={refreshSession} />
+            )
+          }
+        />
 
-  if (!companyId) {
-    if (pathname !== "/onboarding") {
-      window.history.replaceState({}, "", "/onboarding");
-    }
-    return <OnboardingPage />;
-  }
-
-  return <DashboardApp />;
+        {/* أي مسار آخر يوجه إلى لوحة التحكم أو تسجيل الدخول */}
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      </Routes>
+    </BrowserRouter>
+  );
 }
