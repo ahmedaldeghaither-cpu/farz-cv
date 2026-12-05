@@ -213,6 +213,173 @@ function downloadDecisionsExcel(items: Array<{ job: any; candidate: any }>, comp
   URL.revokeObjectURL(url);
 }
 
+// تصدير سجل المقبولين والمرفوضين كملف PDF احترافي للطباعة أو الحفظ
+function openDecisionsBoardPdf(
+  items: Array<{ job: any; candidate: any }>,
+  companyName: string,
+  filterTitle: string,
+) {
+  const reportWindow = window.open("", "_blank", "width=1050,height=850");
+  if (!reportWindow) return;
+
+  const dateStr = new Date().toLocaleDateString("ar-SA", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+
+  const acceptedCount = items.filter(({ candidate }) => isCandidateAccepted(candidate)).length;
+  const rejectedCount = items.filter(({ candidate }) => isCandidateRejected(candidate)).length;
+
+  const rowsHtml = items
+    .map(({ job, candidate }, idx) => {
+      const accepted = isCandidateAccepted(candidate);
+      const score = candidate.matchScore ?? 0;
+      const scoreColor = score >= 75 ? "#15803d" : score >= 50 ? "#b45309" : "#b91c1c";
+      const notifStatus = getCandidateNotificationStatus(candidate.notes);
+
+      return `
+        <tr>
+          <td style="text-align:center;font-weight:bold;">${idx + 1}</td>
+          <td>
+            <strong>${escapeHtml(candidate.fullName)}</strong>
+            <div style="color:#64748b;font-size:12px;" dir="ltr">${escapeHtml(candidate.phone)}</div>
+          </td>
+          <td>${escapeHtml(job.title)}</td>
+          <td>${escapeHtml(nationalityLabel(candidate.nationality))}</td>
+          <td style="text-align:center;font-weight:800;color:${scoreColor};">
+            ${candidate.analysisStatus === "done" ? `${score}%` : "—"}
+          </td>
+          <td style="text-align:center;">
+            <span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;background:${accepted ? "#dcfce7" : "#fee2e2"};color:${accepted ? "#166534" : "#991b1b"};">
+              ${accepted ? "مقبول" : "مرفوض"}
+            </span>
+          </td>
+          <td>${escapeHtml(notifStatus)}</td>
+        </tr>`;
+    })
+    .join("");
+
+  const html = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>تقرير المقبولين والمرفوضين - ${escapeHtml(companyName || "فرز")}</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+      color: #1e293b;
+      background: #fff;
+      margin: 0;
+      padding: 28px 36px;
+      line-height: 1.55;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+    .header h1 { margin: 0; font-size: 21px; color: #0f172a; }
+    .meta { text-align: left; font-size: 13px; color: #475569; }
+    .summary-bar {
+      display: flex;
+      gap: 16px;
+      margin-bottom: 18px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px 16px;
+      font-size: 14px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid #cbd5e1;
+      padding: 10px 10px;
+      text-align: right;
+      vertical-align: middle;
+    }
+    th {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-weight: 700;
+    }
+    tr:nth-child(even) td { background: #f8fafc; }
+    .footer {
+      margin-top: 26px;
+      padding-top: 10px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 12px;
+      color: #64748b;
+      display: flex;
+      justify-content: space-between;
+    }
+    @media print {
+      .no-print { display: none; }
+      body { padding: 12px 18px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print" style="margin-bottom:16px;text-align:left;">
+    <button onclick="window.print()" style="background:#0f766e;color:#fff;border:none;padding:10px 18px;border-radius:8px;cursor:pointer;font-weight:bold;">
+      🖨️ طباعة / حفظ كملف PDF
+    </button>
+  </div>
+
+  <div class="header">
+    <div>
+      <h1>سجل قرارات التوظيف (المقبولون والمرفوضون)</h1>
+      <div style="color:#64748b;font-size:13px;">${escapeHtml(companyName || "منصة فرز")} · النطاق: <strong>${escapeHtml(filterTitle)}</strong></div>
+    </div>
+    <div class="meta">
+      <div>تاريخ الإصدار: ${escapeHtml(dateStr)}</div>
+    </div>
+  </div>
+
+  <div class="summary-bar">
+    <div>إجمالي السجل: <strong>${items.length}</strong></div>
+    <div>·</div>
+    <div style="color:#15803d;">المقبولون: <strong>${acceptedCount}</strong></div>
+    <div>·</div>
+    <div style="color:#dc2626;">المرفوضون: <strong>${rejectedCount}</strong></div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:36px;text-align:center;">#</th>
+        <th>اسم المرشح</th>
+        <th>الوظيفة</th>
+        <th>الجنسية</th>
+        <th style="text-align:center;">تطابق CV</th>
+        <th style="text-align:center;">القرار النهائي</th>
+        <th>حالة الإشعار (واتساب)</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
+
+  <div class="footer">
+    <span>نظام فرز السير الذاتية وإدارة التوظيف (FARZ)</span>
+    <span>سري — خاص بمدير الموارد البشرية</span>
+  </div>
+</body>
+</html>`;
+
+  reportWindow.document.open();
+  reportWindow.document.write(html);
+  reportWindow.document.close();
+}
+
 function downloadInterviewsExcel(items: any[], companyName: string) {
   const headers = [
     "م",
@@ -875,7 +1042,6 @@ export default function DashboardLayout({
       </header>
 
       <main className="container">
-        {/* شعار فرز والرسالة الترحيبية باللغتين العربية والإنجليزية */}
         <div
           style={{
             background: "linear-gradient(135deg, #0f766e 0%, #134e4a 100%)",
@@ -1099,6 +1265,11 @@ function DecisionsBoardView({
       ? rejectedList
       : byJob;
 
+  const pickedJobTitle =
+    jobFilter === "ALL" ? "جميع الوظائف" : jobs.find((j) => j.id === jobFilter)?.title || "وظيفة محددة";
+  const subFilterTitle =
+    subFilter === "ACCEPTED" ? "المقبولون فقط" : subFilter === "REJECTED" ? "المرفوضون فقط" : "المقبولون والمرفوضون";
+
   async function executeConfirmedNotify() {
     if (!pendingAction) return;
     const { job, candidate, decision } = pendingAction;
@@ -1178,12 +1349,21 @@ function DecisionsBoardView({
               ))}
             </select>
             {visibleList.length > 0 && (
-              <button
-                className="btn btn-outline btn-sm"
-                onClick={() => downloadDecisionsExcel(visibleList, companyName)}
-              >
-                📊 تصدير السجل (Excel)
-              </button>
+              <>
+                <button
+                  className="btn btn-primary btn-sm"
+                  style={{ background: "#0f172a" }}
+                  onClick={() => openDecisionsBoardPdf(visibleList, companyName, `${subFilterTitle} — ${pickedJobTitle}`)}
+                >
+                  🖨️ تصدير السجل (PDF)
+                </button>
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={() => downloadDecisionsExcel(visibleList, companyName)}
+                >
+                  📊 تصدير السجل (Excel)
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1260,6 +1440,14 @@ function DecisionsBoardView({
                             onClick={() => setPendingAction({ job, candidate, decision: "rejected" })}
                           >
                             {alreadyNotified ? "🔄 إعادة رسالة الاعتذار (واتساب)" : "📩 رسالة اعتذار لطيفة (واتساب)"}
+                          </button>
+                        )}
+                        {candidate.analysisStatus === "done" && (
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => openCandidatePdfReport(job, candidate, companyName)}
+                          >
+                            📄 تقرير PDF
                           </button>
                         )}
                         <button
