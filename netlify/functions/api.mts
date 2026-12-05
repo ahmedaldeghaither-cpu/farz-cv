@@ -539,10 +539,23 @@ async function updateCandidate(req: Request, id: string) {
   const body = await readJson(req);
   const patch: { status?: string; notes?: string; updatedAt: Date } = { updatedAt: new Date() };
   if ("status" in body) {
-    if (!STATUS_VALUES.has(String(body.status))) throw new HttpError(422, "حالة غير صالحة");
-    patch.status = String(body.status);
+    const nextStatus = String(body.status);
+    if (!STATUS_VALUES.has(nextStatus)) throw new HttpError(422, "حالة غير صالحة");
+    if (nextStatus === "rejected") assertOwner(member);
+    patch.status = nextStatus;
   }
-  if ("notes" in body) patch.notes = str(body.notes, 4000);
+  if ("notes" in body) {
+    const nextNotes = str(body.notes, 4000);
+    if (
+      nextNotes.includes("[قرار: مقبول]") ||
+      nextNotes.includes("[قرار: مرفوض]") ||
+      nextNotes.includes("تم إشعار المرشح بالقبول") ||
+      nextNotes.includes("تم إشعار المرشح بعدم القبول")
+    ) {
+      assertOwner(member);
+    }
+    patch.notes = nextNotes;
+  }
   const [candidate] = await db
     .update(candidates)
     .set(patch)
