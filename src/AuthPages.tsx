@@ -7,7 +7,7 @@ export function LoginPage({ onSuccess }: { onSuccess?: () => Promise<void> }) {
   const initialCode = (searchParams.get("code") || "").toUpperCase();
   const isRevoked = searchParams.get("revoked") === "1";
 
-  const [loginMode, setLoginMode] = useState<"staff" | "admin">("staff");
+const [loginMode, setLoginMode] = useState<"staff" | "admin">("admin");
   const [staffName, setStaffName] = useState("");
   const [inviteCode, setInviteCode] = useState(initialCode);
 
