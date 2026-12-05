@@ -1,4 +1,5 @@
 const STAFF_TOKEN_KEY = "farz_staff_token";
+const ADMIN_TOKEN_KEY = "farz_admin_token";
 
 export function getStaffToken(): string | null {
   try {
@@ -17,6 +18,23 @@ export function setStaffToken(token: string | null) {
   }
 }
 
+export function getAdminToken(): string | null {
+  try {
+    return localStorage.getItem(ADMIN_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAdminToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(ADMIN_TOKEN_KEY, token);
+    else localStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export async function apiFetch<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -24,8 +42,12 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}): P
   }
 
   const staffToken = getStaffToken();
+  const adminToken = getAdminToken();
+
   if (staffToken) {
     headers.set("x-staff-token", staffToken);
+  } else if (adminToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${adminToken}`);
   }
 
   const res = await fetch(`/api${path}`, {
@@ -50,6 +72,7 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}): P
 }
 
 export async function loginWithStaffCode(name: string, inviteCode: string) {
+  setAdminToken(null);
   const data = await apiFetch<{ staffToken: string; company: any; name: string }>("/staff-login", {
     method: "POST",
     body: JSON.stringify({ name, inviteCode }),
@@ -74,6 +97,7 @@ export async function loginWithIdentity(email: string, password: string) {
   if (!res.ok) {
     throw new Error(data?.error_description || data?.msg || "بيانات الدخول غير صحيحة");
   }
+  setAdminToken(data.access_token);
   document.cookie = `nf_jwt=${data.access_token}; path=/; max-age=${data.expires_in || 3600}; SameSite=Lax`;
   return data;
 }
@@ -98,6 +122,7 @@ export async function signupWithIdentity(email: string, password: string, fullNa
 
 export function logoutIdentity() {
   setStaffToken(null);
+  setAdminToken(null);
   document.cookie = "nf_jwt=; path=/; max-age=0";
   window.location.href = "/login";
 }
