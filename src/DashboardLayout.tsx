@@ -34,6 +34,18 @@ function escapeHtml(val: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
+// استخراج حالة الإشعار عبر واتساب من سجل الملاحظات لعكسها في التقارير
+function getCandidateNotificationStatus(notes: string | null | undefined): string {
+  if (!notes) return "لم يُشعر بعد";
+  const lines = notes.split(/\r?\n/).reverse();
+  for (const line of lines) {
+    if (line.includes("تم إشعار المرشح بالقبول")) return "تم الإشعار بالقبول (واتساب)";
+    if (line.includes("تم إشعار المرشح بعدم القبول")) return "تم الإشعار بعدم القبول (واتساب)";
+    if (line.includes("دعوة مقابلة") || line.includes("موعد مقابلة")) return "تمت الدعوة للمقابلة (واتساب)";
+  }
+  return "لم يُشعر بعد";
+}
+
 // استخراج بيانات موعد المقابلة واسم المُقابِل المخزنة في سجل ملاحظات المرشح
 interface ParsedInterview {
   date: string;
@@ -77,6 +89,7 @@ function downloadJobExcelReport(job: any, candidates: any[], companyName: string
     "البريد الإلكتروني",
     "الجنسية",
     "حالة الطلب",
+    "حالة إشعار المرشح (واتساب)",
     "نسبة التطابق (%)",
     "سنوات الخبرة",
     "المؤهل العلمي",
@@ -95,6 +108,7 @@ function downloadJobExcelReport(job: any, candidates: any[], companyName: string
     c.email,
     nationalityLabel(c.nationality),
     statusLabel(c.status),
+    getCandidateNotificationStatus(c.notes),
     c.analysisStatus === "done" ? `${c.matchScore ?? 0}%` : "قيد التحليل",
     c.yearsExperience != null ? `${c.yearsExperience} سنوات` : "غير محدد",
     c.educationSummary || "—",
@@ -320,6 +334,8 @@ function openCandidatePdfReport(job: any, candidate: any, companyName: string) {
     day: "numeric",
   });
 
+  const notificationStatus = getCandidateNotificationStatus(candidate.notes);
+
   const strengthsHtml = (candidate.strengths || []).length
     ? `<ul>${candidate.strengths.map((s: string) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`
     : `<p class="muted">لا توجد نقاط قوة مسجلة.</p>`;
@@ -461,6 +477,7 @@ function openCandidatePdfReport(job: any, candidate: any, companyName: string) {
     <div class="meta">
       <div>تاريخ التقرير: ${escapeHtml(dateStr)}</div>
       <div>حالة الطلب: <strong>${escapeHtml(statusLabel(candidate.status))}</strong></div>
+      <div>حالة الإشعار: <strong>${escapeHtml(notificationStatus)}</strong></div>
     </div>
   </div>
 
@@ -507,7 +524,7 @@ function openCandidatePdfReport(job: any, candidate: any, companyName: string) {
 
   ${
     candidate.notes
-      ? `<div class="section"><h3>ملاحظات فريق التوظيف</h3><p style="margin:0;font-size:14px;white-space:pre-line;">${escapeHtml(candidate.notes)}</p></div>`
+      ? `<div class="section"><h3>ملاحظات وسجل إشعارات فريق التوظيف</h3><p style="margin:0;font-size:14px;white-space:pre-line;">${escapeHtml(candidate.notes)}</p></div>`
       : ""
   }
 
@@ -1203,10 +1220,65 @@ function JobCandidatesView({
     setShowInviteBox(false);
   }, [selectedCandidate]);
 
+  // إرسال إشعار القبول أو عدم القبول عبر واتساب وتوثيقه في التقرير والملاحظات
+  async function sendDecisionWhatsAppAndLog(candidate: any, decision: "accepted" | "rejected") {
+    const waPhone = formatSaudiWhatsAppPhone(candidate.phone);
+    const orgTitle = companyName ? `شركة ${companyName}` : "الشركة";
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    const isAccepted = decision === "accepted";
+    const messageLines = isAccepted
+      ? [
+          `السلام عليكم ورحمة الله وبركاته الأستاذ/ة *${candidate.fullName}*،`,
+          `تحية طيبة من فريق التوظيف في *${orgTitle}*.`,
+          ``,
+          `🎉 يسرنا ويسعدنا تهنئتكم بـ *قبولكم* للانضمام إلى فريق عملنا في وظيفة *(${job.title})*.`,
+          `سيتواصل معكم قسم الموارد البشرية قريباً لاستكمال إجراءات التعيين والمباشرة.`,
+          ``,
+          `نبارك لكم هذا التميز، ونتمنى لكم مسيرة مهنية حافلة بالنجاح معنا.`,
+        ]
+      : [
+          `السلام عليكم ورحمة الله وبركاته الأستاذ/ة *${candidate.fullName}*،`,
+          `تحية طيبة من فريق التوظيف في *${orgTitle}*.`,
+          ``,
+          `نشكركم جزيل الشكر على اهتمامكم بالانضمام إلينا وتقديمكم على وظيفة *(${job.title})*، ونقدّر وقتكم وجهدكم.`,
+          `نود إشعاركم بأنه بعد دراسة جميع الطلبات والمفاضلة بين المرشحين، لم يتم اختياركم للمرحلة الحالية من التوظيف.`,
+          ``,
+          `سنحتفظ بسيرتكم الذاتية في قاعدة بياناتنا للفرص الوظيفية المستقبلية المناسبة لمؤهلاتكم، متمنين لكم دوام التوفيق والنجاح.`,
+        ];
+
+    const text = encodeURIComponent(messageLines.join("\n"));
+    const waUrl = `https://wa.me/${waPhone}?text=${text}`;
+    window.open(waUrl, "_blank", "noopener,noreferrer");
+
+    const logEntry = isAccepted
+      ? `🎉 تم إشعار المرشح بالقبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`
+      : `📩 تم إشعار المرشح بعدم القبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`;
+
+    const currentNotes = candidate.notes || notes || "";
+    const updatedNotes = currentNotes ? `${currentNotes}\n${logEntry}` : logEntry;
+
+    return updatedNotes;
+  }
+
   async function updateStatus(candidateId: string, status: string) {
+    let payload: any = { status };
+
+    const isAcceptedStatus = status === "hired" || status === "accepted" || status === "offer";
+    const isRejectedStatus = status === "rejected";
+
+    if (selectedCandidate && (isAcceptedStatus || isRejectedStatus)) {
+      const updatedNotes = await sendDecisionWhatsAppAndLog(
+        selectedCandidate,
+        isAcceptedStatus ? "accepted" : "rejected",
+      );
+      payload.notes = updatedNotes;
+      setNotes(updatedNotes);
+    }
+
     const res = await apiFetch<{ candidate: any }>(`/candidates/${candidateId}`, {
       method: "PATCH",
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(payload),
     });
     onSelectCandidate(res.candidate);
     onRefreshCandidates();
@@ -1277,6 +1349,8 @@ function JobCandidatesView({
     }
   }
 
+  const currentNotifLabel = selectedCandidate ? getCandidateNotificationStatus(selectedCandidate.notes) : "";
+
   return (
     <div>
       <div className="card" style={{ marginBottom: 16 }}>
@@ -1326,43 +1400,61 @@ function JobCandidatesView({
             <p className="text-muted">لا يوجد متقدمون بعد. انسخ رابط التقديم وشاركه لاستقبال السير الذاتية.</p>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {candidates.map((c: any) => (
-                <div
-                  key={c.id}
-                  onClick={() => onSelectCandidate(c)}
-                  style={{
-                    padding: 14,
-                    borderRadius: 10,
-                    border: `1px solid ${selectedCandidate?.id === c.id ? "var(--primary)" : "var(--border)"}`,
-                    background: selectedCandidate?.id === c.id ? "var(--primary-light)" : "#fff",
-                    cursor: "pointer",
-                  }}
-                >
-                  <div className="flex-between">
-                    <strong>{c.fullName}</strong>
-                    {c.analysisStatus === "done" ? (
-                      <span className={`badge ${(c.matchScore ?? 0) >= 75 ? "badge-success" : (c.matchScore ?? 0) >= 50 ? "badge-warning" : "badge-danger"}`}>
-                        التطابق: {c.matchScore}%
+              {candidates.map((c: any) => {
+                const notifStatus = getCandidateNotificationStatus(c.notes);
+                return (
+                  <div
+                    key={c.id}
+                    onClick={() => onSelectCandidate(c)}
+                    style={{
+                      padding: 14,
+                      borderRadius: 10,
+                      border: `1px solid ${selectedCandidate?.id === c.id ? "var(--primary)" : "var(--border)"}`,
+                      background: selectedCandidate?.id === c.id ? "var(--primary-light)" : "#fff",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div className="flex-between">
+                      <strong>{c.fullName}</strong>
+                      {c.analysisStatus === "done" ? (
+                        <span className={`badge ${(c.matchScore ?? 0) >= 75 ? "badge-success" : (c.matchScore ?? 0) >= 50 ? "badge-warning" : "badge-danger"}`}>
+                          التطابق: {c.matchScore}%
+                        </span>
+                      ) : c.analysisStatus === "failed" ? (
+                        <span className="badge badge-danger">فشل التحليل</span>
+                      ) : (
+                        <span className="badge badge-warning">جاري الفرز بالذكاء الاصطناعي...</span>
+                      )}
+                    </div>
+                    <div className="flex-between" style={{ marginTop: 6, flexWrap: "wrap", gap: 4 }}>
+                      <span className="text-muted" style={{ fontSize: 13 }}>
+                        {nationalityLabel(c.nationality)} · {c.yearsExperience != null ? `${c.yearsExperience} سنوات خبرة` : c.currentTitle || "—"}
                       </span>
-                    ) : c.analysisStatus === "failed" ? (
-                      <span className="badge badge-danger">فشل التحليل</span>
-                    ) : (
-                      <span className="badge badge-warning">جاري الفرز بالذكاء الاصطناعي...</span>
+                      <div className="flex-gap">
+                        <span className="badge badge-neutral">{statusLabel(c.status)}</span>
+                        {notifStatus !== "لم يُشعر بعد" && (
+                          <span
+                            className={`badge ${
+                              notifStatus.includes("بالقبول")
+                                ? "badge-success"
+                                : notifStatus.includes("بعدم القبول")
+                                ? "badge-danger"
+                                : "badge-primary"
+                            }`}
+                          >
+                            {notifStatus}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {!c.meetsKnockout && (
+                      <div style={{ marginTop: 6 }}>
+                        <span className="badge badge-danger">غير مطابق للشرط الإقصائي</span>
+                      </div>
                     )}
                   </div>
-                  <div className="flex-between" style={{ marginTop: 6 }}>
-                    <span className="text-muted" style={{ fontSize: 13 }}>
-                      {nationalityLabel(c.nationality)} · {c.yearsExperience != null ? `${c.yearsExperience} سنوات خبرة` : c.currentTitle || "—"}
-                    </span>
-                    <span className="badge badge-neutral">{statusLabel(c.status)}</span>
-                  </div>
-                  {!c.meetsKnockout && (
-                    <div style={{ marginTop: 6 }}>
-                      <span className="badge badge-danger">غير مطابق للشرط الإقصائي</span>
-                    </div>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1375,6 +1467,21 @@ function JobCandidatesView({
                 <div className="text-muted" style={{ fontSize: 13 }}>
                   {selectedCandidate.email} · {selectedCandidate.phone} · {nationalityLabel(selectedCandidate.nationality)}
                 </div>
+                {currentNotifLabel && currentNotifLabel !== "لم يُشعر بعد" && (
+                  <div style={{ marginTop: 6 }}>
+                    <span
+                      className={`badge ${
+                        currentNotifLabel.includes("بالقبول")
+                          ? "badge-success"
+                          : currentNotifLabel.includes("بعدم القبول")
+                          ? "badge-danger"
+                          : "badge-primary"
+                      }`}
+                    >
+                      ✓ {currentNotifLabel}
+                    </span>
+                  </div>
+                )}
               </div>
               <div className="flex-gap" style={{ flexWrap: "wrap" }}>
                 {selectedCandidate.analysisStatus === "done" && (
@@ -1571,7 +1678,7 @@ function JobCandidatesView({
             )}
 
             <div className="field" style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-              <label className="label">ملاحظات فريق التوظيف</label>
+              <label className="label">ملاحظات وسجل إشعارات فريق التوظيف</label>
               <textarea className="textarea" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="أضف ملاحظاتك حول المرشح..." />
               <button className="btn btn-primary btn-sm" style={{ marginTop: 8 }} onClick={saveNotes} disabled={savingNotes}>
                 {savingNotes ? "جاري الحفظ..." : "حفظ الملاحظات"}
