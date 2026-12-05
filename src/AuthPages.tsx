@@ -306,7 +306,7 @@ export function OnboardingPage({ user, onComplete }: { user: any; onComplete: ()
 }
 
 // بوابة مالك المنصة السرية لتوليد مفاتيح الترخيص للشركات المشترية (/license-admin)
-export function LicenseGeneratorPage() {
+export function LicenseAdminPage() {
   const [masterPassword, setMasterPassword] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [generatedKey, setGeneratedKey] = useState("");
