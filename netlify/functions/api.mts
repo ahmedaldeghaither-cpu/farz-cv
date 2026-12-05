@@ -524,3 +524,212 @@ async function listCandidates(req: Request, jobId: string) {
     .select()
     .from(candidates)
     .where(and(eq(candidates.jobId, jobId), eq(candidates.companyId, member.companyId)))
+    .orderBy(sql`${candidates.matchScore} desc nulls last`, desc(candidates.createdAt));
+  return json({ candidates: rows.map(publicCandidate) });
+}
+
+async function getCandidate(req: Request, id: string) {
+  const { member } = await requireMember(req);
+  return json({ candidate: publicCandidate(await loadCandidate(member.companyId, id)) });
+}
+
+async function updateCandidate(req: Request, id: string) {
+  const { member } = await requireMember(req);
+  await loadCandidate(member.companyId, id);
+  const body = await readJson(req);
+  const patch: { status?: string; notes?: string; updatedAt: Date } = { updatedAt: new Date() };
+  if ("status" in body) {
+    if (!STATUS_VALUES.has(String(body.status))) throw new HttpError(422, "حالة غير صالحة");
+    patch.status = String(body.status);
+  }
+  if ("notes" in body) patch.notes = str(body.notes, 4000);
+  const [candidate] = await db
+    .update(candidates)
+    .set(patch)
+    .where(and(eq(candidates.id, id), eq(candidates.companyId, member.companyId)))
+    .returning();
+  return json({ candidate: publicCandidate(candidate) });
+}
+
+async function deleteCandidate(req: Request, id: string) {
+  const { member } = await requireMember(req);
+  assertOwner(member);
+  const c = await loadCandidate(member.companyId, id);
+  await db.delete(candidates).where(eq(candidates.id, c.id));
+  await cvStore().delete(c.cvKey).catch(() => {});
+  return json({ ok: true });
+}
+
+async function downloadCv(req: Request, id: string) {
+  const { member } = await requireMember(req);
+  const c = await loadCandidate(member.companyId, id);
+  const data = await cvStore().get(c.cvKey, { type: "arrayBuffer" });
+  if (!data) throw new HttpError(404, "الملف غير موجود");
+  const safeName = encodeURIComponent(c.cvFilename || "cv.pdf");
+  return new Response(data, {
+    headers: {
+      "content-type": "application/pdf",
+      "content-disposition": `attachment; filename="cv.pdf"; filename*=UTF-8''${safeName}`,
+      "cache-control": "private, no-store",
+    },
+  });
+}
+
+async function reanalyze(req: Request, id: string) {
+  const { member } = await requireMember(req);
+  const c = await loadCandidate(member.companyId, id);
+  await triggerAnalysis(req, c.id);
+  return json({ ok: true }, 202);
+}
+
+// ---------- public (no login) ----------
+
+async function getPublicJob(id: string) {
+  const [row] = await db
+    .select({ job: jobs, companyName: companies.name })
+    .from(jobs)
+    .innerJoin(companies, eq(companies.id, jobs.companyId))
+    .where(eq(jobs.id, assertUuid(id)))
+    .limit(1);
+  if (!row) throw new HttpError(404, "الوظيفة غير موجودة");
+  const { job } = row;
+  return json({
+    job: {
+      id: job.id,
+      title: job.title,
+      description: job.description,
+      skills: job.skills,
+      minExperience: job.minExperience,
+      education: job.education,
+      isOpen: job.isOpen,
+      companyName: row.companyName,
+      createdAt: job.createdAt,
+    },
+  });
+}
+
+async function apply(req: Request, id: string) {
+  const [job] = await db.select().from(jobs).where(eq(jobs.id, assertUuid(id))).limit(1);
+  if (!job) throw new HttpError(404, "الوظيفة غير موجودة");
+  if (!job.isOpen) throw new HttpError(410, "عذراً، تم إغلاق التقديم على هذه الوظيفة");
+
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    throw new HttpError(400, "تعذر قراءة بيانات النموذج");
+  }
+
+  if (str(form.get("website"), 200)) return json({ ok: true }, 201);
+
+  const fullName = str(form.get("fullName"), 120);
+  const email = str(form.get("email"), 160).toLowerCase();
+  const phone = str(form.get("phone"), 30);
+  const nationality = str(form.get("nationality"), 10);
+  const file = form.get("cv");
+
+  if (fullName.length < 3) throw new HttpError(422, "الاسم الكامل مطلوب");
+  if (!EMAIL_RE.test(email)) throw new HttpError(422, "البريد الإلكتروني غير صالح");
+  if (!/^[+\d][\d\s-]{6,}$/.test(phone)) throw new HttpError(422, "رقم الجوال غير صالح");
+  if (!NAT_CODES.has(nationality)) throw new HttpError(422, "يرجى اختيار الجنسية");
+  if (!(file instanceof File) || file.size === 0) throw new HttpError(422, "يرجى إرفاق السيرة الذاتية");
+  if (file.size > MAX_CV_BYTES) throw new HttpError(413, "حجم الملف أكبر من 4 ميجابايت");
+
+  const data = await file.arrayBuffer();
+  const header = new TextDecoder().decode(new Uint8Array(data.slice(0, 5)));
+  if (header !== "%PDF-") throw new HttpError(422, "يجب أن يكون الملف بصيغة PDF");
+
+  const [dup] = await db
+    .select({ id: candidates.id })
+    .from(candidates)
+    .where(and(eq(candidates.jobId, job.id), eq(candidates.email, email)))
+    .limit(1);
+  if (dup) throw new HttpError(409, "لقد تقدمت لهذه الوظيفة مسبقاً بنفس البريد الإلكتروني");
+
+  const candidateId = randomUUID();
+  const cvKey = `${job.companyId}/${job.id}/${candidateId}.pdf`;
+  await cvStore().set(cvKey, data, { metadata: { filename: file.name, jobId: job.id } });
+
+  const natOk = nationalityMatches(job, nationality);
+  const strictFail = job.nationalityMode === "strict" && !natOk;
+
+  await db.insert(candidates).values({
+    id: candidateId,
+    jobId: job.id,
+    companyId: job.companyId,
+    fullName,
+    email,
+    phone,
+    nationality,
+    cvKey,
+    cvFilename: (file.name || "cv.pdf").slice(0, 200),
+    cvSize: file.size,
+    meetsKnockout: !strictFail,
+    knockoutReasons: strictFail ? ["الجنسية خارج الجنسيات المطلوبة كشرط إقصائي"] : [],
+  });
+
+  await triggerAnalysis(req, candidateId);
+  return json({ ok: true }, 201);
+}
+
+// ---------- router ----------
+
+export default async (req: Request, _context: Context) => {
+  const url = new URL(req.url);
+  const parts = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
+  const m = req.method;
+  const [a, b, c] = parts;
+
+  try {
+    if (a === "license" && b === "generate" && m === "POST") return await generateLicense(req);
+    if (a === "staff-login" && !b && m === "POST") return await staffLogin(req);
+    if (a === "me" && !b && m === "GET") return await getMe(req);
+    if (a === "onboarding" && !b && m === "POST") return await onboarding(req);
+
+    if (a === "company") {
+      if (!b) {
+        if (m === "GET") return await getCompany(req);
+        if (m === "PATCH") return await updateCompany(req);
+      }
+      if (b === "members" && c && m === "DELETE") {
+        return await removeMember(req, decodeURIComponent(c));
+      }
+    }
+
+    if (a === "jobs") {
+      if (!b && m === "GET") return await listJobs(req);
+      if (!b && m === "POST") return await createJob(req);
+      if (b && !c) {
+        if (m === "GET") return await getJob(req, b);
+        if (m === "PATCH") return await updateJob(req, b);
+        if (m === "DELETE") return await deleteJob(req, b);
+      }
+      if (b && c === "candidates" && m === "GET") return await listCandidates(req, b);
+    }
+
+    if (a === "candidates" && b) {
+      if (!c) {
+        if (m === "GET") return await getCandidate(req, b);
+        if (m === "PATCH") return await updateCandidate(req, b);
+        if (m === "DELETE") return await deleteCandidate(req, b);
+      }
+      if (c === "cv" && m === "GET") return await downloadCv(req, b);
+      if (c === "reanalyze" && m === "POST") return await reanalyze(req, b);
+    }
+
+    if (a === "public" && b === "jobs" && c) {
+      if (parts.length === 3 && m === "GET") return await getPublicJob(c);
+      if (parts[3] === "apply" && parts.length === 4 && m === "POST") return await apply(req, c);
+    }
+
+    return json({ error: "المسار غير موجود" }, 404);
+  } catch (err) {
+    if (err instanceof HttpError) return json({ error: err.message }, err.status);
+    console.error("API error", m, url.pathname, err);
+    return json({ error: "حدث خطأ غير متوقع، حاول مرة أخرى" }, 500);
+  }
+};
+
+export const config: Config = {
+  path: "/api/*",
+};
