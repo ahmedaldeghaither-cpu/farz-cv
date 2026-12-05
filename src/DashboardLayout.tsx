@@ -21,6 +21,16 @@ function formatSaudiWhatsAppPhone(rawPhone: string): string {
   return digits;
 }
 
+// منع تكرار كلمة (شركة شركة ...) إذا كان اسم الشركة يبدأ بكلمة شركة أو مؤسسة
+function formatCompanyDisplayTitle(companyName: string | null | undefined): string {
+  const clean = (companyName || "").trim();
+  if (!clean) return "الشركة";
+  if (/^(شركة|شركه|مؤسسة|مؤسسه|مجموعة|مجموعه)\b/.test(clean)) {
+    return clean;
+  }
+  return `شركة ${clean}`;
+}
+
 function escapeCsvCell(val: unknown): string {
   const str = String(val ?? "").replace(/\r?\n/g, " | ");
   return `"${str.replace(/"/g, '""')}"`;
@@ -610,7 +620,7 @@ function triggerDecisionWhatsApp(
   decision: "accepted" | "rejected",
 ) {
   const waPhone = formatSaudiWhatsAppPhone(candidate.phone);
-  const orgTitle = companyName ? `شركة ${companyName}` : "الشركة";
+  const orgTitle = formatCompanyDisplayTitle(companyName);
 
   const messageLines =
     decision === "accepted"
@@ -795,9 +805,31 @@ export default function DashboardLayout({
     <div>
       <header className="navbar">
         <div className="brand">
-          <div className="brand-logo">ف</div>
+          <div
+            className="brand-logo"
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 12,
+              background: "linear-gradient(135deg, #0f766e 0%, #115e59 100%)",
+              color: "#fff",
+              display: "grid",
+              placeItems: "center",
+              fontWeight: 800,
+              fontSize: 20,
+              boxShadow: "0 4px 12px rgba(15, 118, 110, 0.25)",
+            }}
+          >
+            ف
+          </div>
           <div>
-            <div>فرز — {session.company?.name}</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <strong>فرز</strong>
+              <span style={{ fontSize: 11, fontWeight: 700, color: "#0f766e", background: "#ccfbf1", padding: "1px 7px", borderRadius: 999 }}>
+                FARZ
+              </span>
+              <span>— {session.company?.name}</span>
+            </div>
             <div className="text-muted" style={{ fontSize: 12 }}>
               {isOwner ? `مدير الموارد البشرية (${currentActorName})` : `أخصائي توظيف: ${currentActorName}`}
             </div>
@@ -843,6 +875,61 @@ export default function DashboardLayout({
       </header>
 
       <main className="container">
+        {/* شعار فرز والرسالة الترحيبية باللغتين العربية والإنجليزية */}
+        <div
+          style={{
+            background: "linear-gradient(135deg, #0f766e 0%, #134e4a 100%)",
+            color: "#ffffff",
+            borderRadius: 14,
+            padding: "16px 22px",
+            marginBottom: 18,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 12,
+            boxShadow: "0 8px 20px rgba(15, 118, 110, 0.16)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <div
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 12,
+                background: "rgba(255, 255, 255, 0.16)",
+                border: "1px solid rgba(255, 255, 255, 0.32)",
+                display: "grid",
+                placeItems: "center",
+                fontSize: 24,
+                fontWeight: 900,
+              }}
+            >
+              ف
+            </div>
+            <div>
+              <div style={{ fontSize: 18, fontWeight: 800 }}>
+                أهلاً بكم في فرز · <span dir="ltr">Welcome to Farz</span>
+              </div>
+              <div style={{ fontSize: 13, opacity: 0.9, marginTop: 2 }}>
+                منصة فرز السير الذاتية وإدارة التوظيف بالذكاء الاصطناعي ·{" "}
+                <span dir="ltr">AI-Powered CV Screening & Recruitment System</span>
+              </div>
+            </div>
+          </div>
+          <div
+            style={{
+              background: "rgba(255, 255, 255, 0.14)",
+              padding: "6px 14px",
+              borderRadius: 999,
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            {session.company?.name}
+          </div>
+        </div>
+
         {tab === "interviews" && (
           <InterviewsScheduleView
             jobs={jobs}
@@ -1731,7 +1818,7 @@ function JobCandidatesView({
     if (!selectedCandidate) return;
 
     const waPhone = formatSaudiWhatsAppPhone(selectedCandidate.phone);
-    const orgTitle = companyName ? `شركة ${companyName}` : "الشركة";
+    const orgTitle = formatCompanyDisplayTitle(companyName);
 
     const messageLines = [
       `السلام عليكم ورحمة الله وبركاته الأستاذ/ة *${selectedCandidate.fullName}*،`,
