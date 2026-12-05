@@ -1,134 +1,103 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { apiFetch } from "./api";
-import ApplyPage from "./ApplyPage";
-import {
-  LicenseAdminPage,
-  LoginPage,
-  OnboardingPage,
-  SignupPage,
-} from "./AuthPages";
-import DashboardLayout from "./DashboardLayout";
+const STAFF_TOKEN_KEY = "farz_staff_token";
 
-export interface SessionData {
-  authenticated: boolean;
-  user?: {
-    id: string;
-    email: string;
-    name?: string;
-  } | null;
-  company?: {
-    id: string;
-    name: string;
-    inviteCode?: string;
-  } | null;
-  member?: {
-    role: "owner" | "recruiter" | string;
-    name?: string;
-  } | null;
+export function getStaffToken(): string | null {
+  try {
+    return localStorage.getItem(STAFF_TOKEN_KEY);
+  } catch {
+    return null;
+  }
 }
 
-export default function App() {
-  const [session, setSession] = useState<SessionData | null>(null);
-  const [loading, setLoading] = useState(true);
+export function setStaffToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(STAFF_TOKEN_KEY, token);
+    else localStorage.removeItem(STAFF_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
 
-  const refreshSession = useCallback(async () => {
-    try {
-      const data = await apiFetch<SessionData>("/session");
-      setSession(data);
-    } catch {
-      setSession({ authenticated: false, user: null, company: null, member: null });
-    } finally {
-      setLoading(false);
+export async function apiFetch<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const staffToken = getStaffToken();
+  if (staffToken) {
+    headers.set("x-staff-token", staffToken);
+  }
+
+  const res = await fetch(`/api${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+
+  const isJson = res.headers.get("content-type")?.includes("application/json");
+  const data = isJson ? await res.json() : null;
+
+  if (!res.ok) {
+    if (res.status === 401 && staffToken) {
+      setStaffToken(null);
+      if (window.location.pathname.startsWith("/dashboard")) {
+        window.location.href = "/login?revoked=1";
+      }
     }
-  }, []);
+    throw new Error(data?.error || `خطأ في الطلب (${res.status})`);
+  }
+  return data as T;
+}
 
-  useEffect(() => {
-    refreshSession();
-  }, [refreshSession]);
+export async function loginWithStaffCode(name: string, inviteCode: string) {
+  const data = await apiFetch<{ staffToken: string; company: any; name: string }>("/staff-login", {
+    method: "POST",
+    body: JSON.stringify({ name, inviteCode }),
+  });
+  setStaffToken(data.staffToken);
+  return data;
+}
 
-  return (
-    <BrowserRouter>
-      <Routes>
-        {/* 1. بوابة مالك المنصة السرية لإصدار التراخيص */}
-        <Route path="/license-admin" element={<LicenseAdminPage />} />
+export async function loginWithIdentity(email: string, password: string) {
+  setStaffToken(null);
+  const form = new URLSearchParams();
+  form.set("grant_type", "password");
+  form.set("username", email);
+  form.set("password", password);
 
-        {/* 2. صفحة التقديم العامة للمرشحين */}
-        <Route path="/apply/:jobId" element={<ApplyPage />} />
+  const res = await fetch("/.netlify/identity/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error_description || data?.msg || "بيانات الدخول غير صحيحة");
+  }
+  document.cookie = `nf_jwt=${data.access_token}; path=/; max-age=${data.expires_in || 3600}; SameSite=Lax`;
+  return data;
+}
 
-        {/* 3. تسجيل الدخول */}
-        <Route
-          path="/login"
-          element={
-            loading ? (
-              <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
-                <p className="text-muted">جاري التحميل...</p>
-              </div>
-            ) : session?.authenticated && session?.company ? (
-              <Navigate to="/dashboard" replace />
-            ) : session?.authenticated && !session?.company ? (
-              <Navigate to="/onboarding" replace />
-            ) : (
-              <LoginPage onSuccess={refreshSession} />
-            )
-          }
-        />
+export async function signupWithIdentity(email: string, password: string, fullName: string) {
+  setStaffToken(null);
+  const res = await fetch("/.netlify/identity/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email,
+      password,
+      data: { full_name: fullName },
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.msg || data?.error_description || "تعذر إنشاء الحساب");
+  }
+  return data;
+}
 
-        {/* 4. تفعيل حساب شركة جديدة */}
-        <Route
-          path="/signup"
-          element={
-            loading ? (
-              <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
-                <p className="text-muted">جاري التحميل...</p>
-              </div>
-            ) : session?.authenticated && session?.company ? (
-              <Navigate to="/dashboard" replace />
-            ) : (
-              <SignupPage onSuccess={refreshSession} />
-            )
-          }
-        />
-
-        {/* 5. إدخال مفتاح الترخيص وإعداد الشركة */}
-        <Route
-          path="/onboarding"
-          element={
-            loading ? (
-              <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
-                <p className="text-muted">جاري التحميل...</p>
-              </div>
-            ) : !session?.authenticated ? (
-              <Navigate to="/login" replace />
-            ) : session?.company ? (
-              <Navigate to="/dashboard" replace />
-            ) : (
-              <OnboardingPage user={session.user} onComplete={refreshSession} />
-            )
-          }
-        />
-
-        {/* 6. لوحة التحكم الرئيسية */}
-        <Route
-          path="/dashboard/*"
-          element={
-            loading ? (
-              <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
-                <p className="text-muted">جاري تحميل لوحة التحكم...</p>
-              </div>
-            ) : !session?.authenticated ? (
-              <Navigate to="/login" replace />
-            ) : !session?.company ? (
-              <Navigate to="/onboarding" replace />
-            ) : (
-              <DashboardLayout session={session} onRefreshSession={refreshSession} />
-            )
-          }
-        />
-
-        {/* أي مسار آخر يوجه إلى لوحة التحكم أو تسجيل الدخول */}
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      </Routes>
-    </BrowserRouter>
-  );
+export function logoutIdentity() {
+  setStaffToken(null);
+  document.cookie = "nf_jwt=; path=/; max-age=0";
+  window.location.href = "/login";
 }
