@@ -1669,3 +1669,535 @@ function JobCandidatesView({
 
   return (
     <div>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="flex-between" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <button className="btn btn-outline btn-sm" onClick={onBack} style={{ marginBottom: 8 }}>
+              → العودة للوظائف
+            </button>
+            <h2 style={{ margin: 0 }}>{job.title}</h2>
+          </div>
+          <div className="flex-gap" style={{ flexWrap: "wrap" }}>
+            {candidates.length > 0 && (
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => downloadJobExcelReport(job, candidates, companyName)}
+              >
+                📊 تصدير تقرير المتقدمين (Excel)
+              </button>
+            )}
+            <button className="btn btn-outline btn-sm" onClick={onCopyLink}>
+              {copied ? "✓ تم نسخ رابط التقديم" : "نسخ رابط التقديم للمرشحين"}
+            </button>
+            <button className="btn btn-outline btn-sm" onClick={onToggleOpen}>
+              {job.isOpen ? "إغلاق التقديم" : "إعادة فتح التقديم"}
+            </button>
+            {isOwner && (
+              <button
+                className="btn btn-outline btn-sm"
+                style={{ color: "var(--danger)", borderColor: "var(--danger)" }}
+                onClick={onDeleteJob}
+              >
+                🗑️ حذف الوظيفة
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: selectedCandidate ? "1fr 1.4fr" : "1fr", gap: 16 }}>
+        <div className="card">
+          <div className="flex-between" style={{ marginBottom: 12 }}>
+            <h3 style={{ margin: 0 }}>المتقدمون ({candidates.length})</h3>
+            <button className="btn btn-outline btn-sm" onClick={onRefreshCandidates}>تحديث</button>
+          </div>
+
+          {candidates.length === 0 ? (
+            <p className="text-muted">لا يوجد متقدمون بعد. انسخ رابط التقديم وشاركه لاستقبال السير الذاتية.</p>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {candidates.map((c: any) => {
+                const notifStatus = getCandidateNotificationStatus(c.notes);
+                const accepted = isCandidateAccepted(c);
+                return (
+                  <div
+                    key={c.id}
+                    onClick={() => onSelectCandidate(c)}
+                    style={{
+                      padding: 14,
+                      borderRadius: 10,
+                      border: `1px solid ${selectedCandidate?.id === c.id ? "var(--primary)" : "var(--border)"}`,
+                      background: selectedCandidate?.id === c.id ? "var(--primary-light)" : "#fff",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div className="flex-between">
+                      <strong>{c.fullName}</strong>
+                      {c.analysisStatus === "done" ? (
+                        <span className={`badge ${(c.matchScore ?? 0) >= 75 ? "badge-success" : (c.matchScore ?? 0) >= 50 ? "badge-warning" : "badge-danger"}`}>
+                          التطابق: {c.matchScore}%
+                        </span>
+                      ) : c.analysisStatus === "failed" ? (
+                        <span className="badge badge-danger">فشل التحليل</span>
+                      ) : (
+                        <span className="badge badge-warning">جاري الفرز بالذكاء الاصطناعي...</span>
+                      )}
+                    </div>
+                    <div className="flex-between" style={{ marginTop: 6, flexWrap: "wrap", gap: 4 }}>
+                      <span className="text-muted" style={{ fontSize: 13 }}>
+                        {nationalityLabel(c.nationality)} · {c.yearsExperience != null ? `${c.yearsExperience} سنوات خبرة` : c.currentTitle || "—"}
+                      </span>
+                      <div className="flex-gap">
+                        <span
+                          className={`badge ${
+                            accepted ? "badge-success" : c.status === "rejected" ? "badge-danger" : "badge-neutral"
+                          }`}
+                        >
+                          {accepted ? "مقبول" : statusLabel(c.status)}
+                        </span>
+                        {notifStatus !== "لم يُشعر بعد" && (
+                          <span
+                            className={`badge ${
+                              notifStatus.includes("بالقبول")
+                                ? "badge-success"
+                                : notifStatus.includes("بعدم القبول")
+                                ? "badge-danger"
+                                : "badge-primary"
+                            }`}
+                          >
+                            {notifStatus}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {!c.meetsKnockout && (
+                      <div style={{ marginTop: 6 }}>
+                        <span className="badge badge-danger">غير مطابق للشرط الإقصائي</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {selectedCandidate && (
+          <div className="card">
+            <div className="flex-between" style={{ marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+              <div>
+                <h2 style={{ margin: 0 }}>{selectedCandidate.fullName}</h2>
+                <div className="text-muted" style={{ fontSize: 13 }}>
+                  {selectedCandidate.email} · {selectedCandidate.phone} · {nationalityLabel(selectedCandidate.nationality)}
+                </div>
+                {currentNotifLabel && currentNotifLabel !== "لم يُشعر بعد" && (
+                  <div style={{ marginTop: 6 }}>
+                    <span
+                      className={`badge ${
+                        currentNotifLabel.includes("بالقبول")
+                          ? "badge-success"
+                          : currentNotifLabel.includes("بعدم القبول")
+                          ? "badge-danger"
+                          : "badge-primary"
+                      }`}
+                    >
+                      ✓ {currentNotifLabel}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="flex-gap" style={{ flexWrap: "wrap" }}>
+                {selectedCandidate.analysisStatus === "done" && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => openCandidatePdfReport(job, selectedCandidate, companyName)}
+                  >
+                    📄 تنزيل تقرير المرشح (PDF)
+                  </button>
+                )}
+                <a className="btn btn-outline btn-sm" href={`/api/candidates/${selectedCandidate.id}/cv`} target="_blank" rel="noreferrer">
+                  السيرة الذاتية (PDF)
+                </a>
+                {isOwner && (
+                  <button
+                    className="btn btn-outline btn-sm"
+                    style={{ color: "var(--danger)", borderColor: "var(--danger)" }}
+                    onClick={() => handleDeleteCandidate(selectedCandidate.id, selectedCandidate.fullName)}
+                  >
+                    🗑️ حذف المتقدم
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-gap" style={{ marginBottom: 16, flexWrap: "wrap" }}>
+              {CANDIDATE_STATUSES.filter((st) => st.value !== "rejected").map((st) => (
+                <button
+                  key={st.value}
+                  className={`btn btn-sm ${
+                    !selectedIsAccepted && selectedCandidate.status === st.value ? "btn-primary" : "btn-outline"
+                  }`}
+                  onClick={() => updateStatus(selectedCandidate.id, st.value)}
+                >
+                  {st.label}
+                </button>
+              ))}
+              <button
+                className="btn btn-sm"
+                style={{
+                  background: selectedIsAccepted ? "#15803d" : "#ecfdf5",
+                  color: selectedIsAccepted ? "#fff" : "#15803d",
+                  border: "1px solid #15803d",
+                }}
+                onClick={() => handleDecisionClick("accepted")}
+              >
+                🎉 مقبول (إشعار واتساب)
+              </button>
+              <button
+                className="btn btn-sm"
+                style={{
+                  background: selectedCandidate.status === "rejected" && !selectedIsAccepted ? "#dc2626" : "#fef2f2",
+                  color: selectedCandidate.status === "rejected" && !selectedIsAccepted ? "#fff" : "#dc2626",
+                  border: "1px solid #dc2626",
+                }}
+                onClick={() => handleDecisionClick("rejected")}
+              >
+                ❌ مرفوض (اعتذار لطيف واتساب)
+              </button>
+              <button
+                className="btn btn-sm"
+                style={{ background: "#16a34a", color: "#fff", border: "none" }}
+                onClick={() => setShowInviteBox((prev) => !prev)}
+              >
+                📅 دعوة للمقابلة (واتساب)
+              </button>
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={async () => {
+                  await apiFetch(`/candidates/${selectedCandidate.id}/reanalyze`, { method: "POST" });
+                  onRefreshCandidates();
+                }}
+              >
+                إعادة التحليل
+              </button>
+            </div>
+
+            {showInviteBox && (
+              <form
+                onSubmit={handleSendWhatsAppInvite}
+                style={{
+                  background: "#f0fdf4",
+                  border: "1px solid #86efac",
+                  padding: 16,
+                  borderRadius: 10,
+                  marginBottom: 16,
+                }}
+              >
+                <div className="flex-between" style={{ marginBottom: 10 }}>
+                  <strong style={{ color: "#15803d" }}>
+                    إرسال رسالة دعوة مقابلة إلى جوال المرشح ({selectedCandidate.phone}) · المُقابِل: {currentActorName}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setShowInviteBox(false)}
+                  >
+                    إغلاق
+                  </button>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field">
+                    <label className="label">تاريخ المقابلة *</label>
+                    <input
+                      className="input"
+                      type="date"
+                      required
+                      value={interviewDate}
+                      onChange={(e) => setInterviewDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="label">الساعة / الوقت *</label>
+                    <input
+                      className="input"
+                      required
+                      placeholder="مثال: 10:30 صباحاً"
+                      value={interviewTime}
+                      onChange={(e) => setInterviewTime(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field">
+                    <label className="label">مقر الشركة / العنوان *</label>
+                    <input
+                      className="input"
+                      required
+                      placeholder="مثال: الرياض - حي العليا - طريق الملك فهد"
+                      value={companyLocation}
+                      onChange={(e) => setCompanyLocation(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="label">الدور / الطابق *</label>
+                    <input
+                      className="input"
+                      required
+                      placeholder="مثال: الدور الثالث - إدارة الموارد البشرية"
+                      value={officeFloor}
+                      onChange={(e) => setOfficeFloor(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="btn btn-sm"
+                  style={{ background: "#16a34a", color: "#fff", border: "none", marginTop: 4 }}
+                >
+                  ✓ فتح واتساب وإرسال الدعوة الآن
+                </button>
+              </form>
+            )}
+
+            {selectedCandidate.analysisStatus === "done" && (
+              <div>
+                <div style={{ background: "var(--bg)", padding: 14, borderRadius: 10, marginBottom: 16 }}>
+                  <div className="flex-between" style={{ marginBottom: 8 }}>
+                    <strong>نسبة التطابق الإجمالية: {selectedCandidate.matchScore}%</strong>
+                    <span>{selectedCandidate.educationSummary}</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 14 }}>{selectedCandidate.summary}</p>
+                </div>
+
+                {selectedCandidate.strengths?.length > 0 && (
+                  <div style={{ marginBottom: 14 }}>
+                    <strong>نقاط القوة:</strong>
+                    <ul style={{ margin: "6px 0", paddingRight: 20 }}>
+                      {selectedCandidate.strengths.map((s: string, i: number) => <li key={i}>{s}</li>)}
+                    </ul>
+                  </div>
+                )}
+
+                {selectedCandidate.redFlags?.length > 0 && (
+                  <div style={{ marginBottom: 14 }}>
+                    <strong style={{ color: "var(--danger)" }}>ملاحظات وتنبيهات:</strong>
+                    <ul style={{ margin: "6px 0", paddingRight: 20, color: "var(--danger)" }}>
+                      {selectedCandidate.redFlags.map((r: string, i: number) => <li key={i}>{r}</li>)}
+                    </ul>
+                  </div>
+                )}
+
+                {selectedCandidate.matchedSkills?.length > 0 && (
+                  <div style={{ marginBottom: 12 }}>
+                    <div className="text-muted" style={{ marginBottom: 4 }}>مهارات متوفرة:</div>
+                    <div className="flex-gap">
+                      {selectedCandidate.matchedSkills.map((s: string) => <span key={s} className="badge badge-success">{s}</span>)}
+                    </div>
+                  </div>
+                )}
+
+                {selectedCandidate.missingSkills?.length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <div className="text-muted" style={{ marginBottom: 4 }}>مهارات مفقودة:</div>
+                    <div className="flex-gap">
+                      {selectedCandidate.missingSkills.map((s: string) => <span key={s} className="badge badge-danger">{s}</span>)}
+                    </div>
+                  </div>
+                )}
+
+                {selectedCandidate.interviewQuestions?.length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <strong>أسئلة مقابلة مقترحة من الذكاء الاصطناعي:</strong>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+                      {selectedCandidate.interviewQuestions.map((q: any, i: number) => (
+                        <div key={i} style={{ padding: 10, border: "1px solid var(--border)", borderRadius: 8 }}>
+                          <div style={{ fontWeight: 600 }}>{q.question}</div>
+                          <div className="text-muted" style={{ fontSize: 12 }}>الهدف: {q.purpose}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="field" style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
+              <label className="label">ملاحظات وسجل إشعارات فريق التوظيف</label>
+              <textarea className="textarea" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="أضف ملاحظاتك حول المرشح..." />
+              <button className="btn btn-primary btn-sm" style={{ marginTop: 8 }} onClick={saveNotes} disabled={savingNotes}>
+                {savingNotes ? "جاري الحفظ..." : "حفظ الملاحظات"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CompanySettings({ onRefresh }: { onRefresh: () => Promise<void> }) {
+  const [data, setData] = useState<any>(null);
+  const [name, setName] = useState("");
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const loadCompany = useCallback(async () => {
+    try {
+      const res = await apiFetch("/company");
+      setData(res);
+      setName(res.company?.name || "");
+    } catch (err: any) {
+      setError(err.message || "تعذر تحميل بيانات الشركة");
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCompany();
+  }, [loadCompany]);
+
+  if (!data) return <p className="text-muted">جاري التحميل...</p>;
+
+  const isOwner = data.role === "owner";
+  const inviteCode = data.company?.inviteCode || "";
+  const directStaffLink = `${window.location.origin}/login?code=${inviteCode}`;
+
+  async function handleRegenerateInvite() {
+    if (!window.confirm("سيتم تغيير رمز الدعوة وحذف جميع أخصائيي التوظيف المرتبطين بالرمز السابق تلقائياً. هل تريد المتابعة؟")) return;
+    setBusy(true);
+    setError("");
+    setMsg("");
+    try {
+      const res = await apiFetch<{ company: any }>("/company", {
+        method: "PATCH",
+        body: JSON.stringify({ regenerateInvite: true }),
+      });
+      setData((prev: any) => ({ ...prev, company: res.company }));
+      await loadCompany();
+      await onRefresh();
+      setMsg("✓ تم تغيير رمز الدعوة وإيقاف دخول جميع أخصائيي التوظيف السابقين تلقائياً");
+    } catch (err: any) {
+      setError(err.message || "تعذر تغيير رمز الدعوة");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemoveMember(targetUserId: string, memberName: string) {
+    if (!window.confirm(`هل أنت متأكد من حذف (${memberName}) وإيقاف صلاحية دخوله تلقائياً؟`)) return;
+    setBusy(true);
+    setError("");
+    setMsg("");
+    try {
+      await apiFetch(`/company/members/${encodeURIComponent(targetUserId)}`, {
+        method: "DELETE",
+      });
+      await loadCompany();
+      setMsg(`✓ تم حذف (${memberName}) وطرده من النظام فوراً`);
+    } catch (err: any) {
+      setError(err.message || "تعذر حذف الموظف");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card" style={{ maxWidth: 680, margin: "0 auto" }}>
+      <h2 style={{ marginTop: 0 }}>إعدادات الشركة وصلاحيات فريق التوظيف</h2>
+      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <div className="alert alert-error">{error}</div>}
+
+      <div className="field">
+        <label className="label">اسم الشركة</label>
+        <div className="flex-gap">
+          <input className="input" style={{ flex: 1 }} value={name} onChange={(e) => setName(e.target.value)} disabled={!isOwner} />
+          {isOwner && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={async () => {
+                await apiFetch("/company", { method: "PATCH", body: JSON.stringify({ name }) });
+                await loadCompany();
+                await onRefresh();
+                setMsg("✓ تم تحديث اسم الشركة");
+              }}
+            >
+              حفظ
+            </button>
+          )}
+        </div>
+      </div>
+
+      {isOwner && (
+        <div className="field" style={{ background: "var(--bg)", padding: 14, borderRadius: 10 }}>
+          <label className="label">رمز دعوة أخصائيي التوظيف (خاص بالمدير فقط)</label>
+          <div className="flex-gap" style={{ flexWrap: "wrap" }}>
+            <input className="input" style={{ flex: 1, minWidth: 160, fontWeight: "bold", letterSpacing: 1 }} readOnly value={inviteCode} dir="ltr" />
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => {
+                navigator.clipboard.writeText(inviteCode);
+                setMsg("✓ تم نسخ رمز الدعوة");
+              }}
+            >
+              نسخ الرمز
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                navigator.clipboard.writeText(directStaffLink);
+                setMsg("✓ تم نسخ رابط الدخول المباشر لأخصائي التوظيف");
+              }}
+            >
+              نسخ رابط الدخول للموظف
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ color: "var(--danger)", borderColor: "var(--danger)" }}
+              disabled={busy}
+              onClick={handleRegenerateInvite}
+            >
+              {busy ? "جاري التغيير..." : "🔄 تغيير رمز الدعوة"}
+            </button>
+          </div>
+          <div className="text-muted" style={{ fontSize: 12, marginTop: 8 }}>
+            • عند الضغط على <strong>«تغيير رمز الدعوة»</strong> يتغير الرمز فوراً ويُحذف جميع أخصائيي التوظيف المسجلين بالرمز القديم تلقائياً فلا يستطيعون الدخول مجدداً.
+          </div>
+        </div>
+      )}
+
+      <h3 style={{ marginTop: 24 }}>أعضاء فريق التوظيف ({data.members?.length || 0})</h3>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {(data.members || []).map((m: any) => (
+          <div key={m.userId || m.email} className="flex-between" style={{ padding: 12, border: "1px solid var(--border)", borderRadius: 8 }}>
+            <div>
+              <strong>{m.name || m.email}</strong>
+              <div className="text-muted" style={{ fontSize: 12 }}>{m.email}</div>
+            </div>
+            <div className="flex-gap">
+              <span className="badge badge-primary">{m.role === "owner" ? "مدير الموارد البشرية (المالك)" : "أخصائي توظيف"}</span>
+              {isOwner && m.role !== "owner" && (
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  style={{ color: "var(--danger)", borderColor: "var(--danger)" }}
+                  disabled={busy}
+                  onClick={() => handleRemoveMember(m.userId, m.name || m.email)}
+                >
+                  حذف الموظف
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
