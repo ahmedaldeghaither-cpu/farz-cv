@@ -34,7 +34,6 @@ function escapeHtml(val: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
-// التحقق هل تم تمييز المرشح كمقبول في الملاحظات أو الحالة
 function isCandidateAccepted(c: any): boolean {
   if (c?.status === "hired" || c?.status === "accepted") return true;
   if (!c?.notes) return false;
@@ -56,7 +55,6 @@ function getEffectiveStatusLabel(c: any): string {
   return statusLabel(c?.status);
 }
 
-// استخراج حالة الإشعار عبر واتساب من سجل الملاحظات لعكسها في التقارير
 function getCandidateNotificationStatus(notes: string | null | undefined): string {
   if (!notes) return "لم يُشعر بعد";
   const lines = notes.split(/\r?\n/).reverse();
@@ -68,7 +66,6 @@ function getCandidateNotificationStatus(notes: string | null | undefined): strin
   return "لم يُشعر بعد";
 }
 
-// استخراج بيانات موعد المقابلة واسم المُقابِل المخزنة في سجل ملاحظات المرشح
 interface ParsedInterview {
   date: string;
   time: string;
@@ -161,7 +158,6 @@ function downloadJobExcelReport(job: any, candidates: any[], companyName: string
   URL.revokeObjectURL(url);
 }
 
-// تصدير قائمة المقبولين والمرفوضين إلى Excel
 function downloadDecisionsExcel(items: Array<{ job: any; candidate: any }>, companyName: string) {
   const headers = [
     "م",
@@ -207,7 +203,6 @@ function downloadDecisionsExcel(items: Array<{ job: any; candidate: any }>, comp
   URL.revokeObjectURL(url);
 }
 
-// تصدير جدول مواعيد المقابلات إلى Excel
 function downloadInterviewsExcel(items: any[], companyName: string) {
   const headers = [
     "م",
@@ -253,7 +248,6 @@ function downloadInterviewsExcel(items: any[], companyName: string) {
   URL.revokeObjectURL(url);
 }
 
-// تصدير جدول مواعيد المقابلات كملف PDF احترافي للطباعة أو الحفظ
 function openInterviewsSchedulePdf(items: any[], companyName: string) {
   const reportWindow = window.open("", "_blank", "width=1050,height=850");
   if (!reportWindow) return;
@@ -609,7 +603,6 @@ function openCandidatePdfReport(job: any, candidate: any, companyName: string) {
   reportWindow.document.close();
 }
 
-// فتح واتساب لإرسال إشعار القبول أو رسالة الاعتذار اللطيفة بعدم القبول
 function triggerDecisionWhatsApp(
   candidate: any,
   jobTitle: string,
@@ -643,6 +636,82 @@ function triggerDecisionWhatsApp(
   const text = encodeURIComponent(messageLines.join("\n"));
   const waUrl = `https://wa.me/${waPhone}?text=${text}`;
   window.open(waUrl, "_blank", "noopener,noreferrer");
+}
+
+function DecisionConfirmModal({
+  candidate,
+  jobTitle,
+  decision,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  candidate: any;
+  jobTitle: string;
+  decision: "accepted" | "rejected";
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const isAccepted = decision === "accepted";
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(15, 23, 42, 0.55)",
+        display: "grid",
+        placeItems: "center",
+        zIndex: 9999,
+        padding: 16,
+      }}
+      onClick={onCancel}
+    >
+      <div
+        className="card"
+        style={{ maxWidth: 460, width: "100%", padding: 24, boxShadow: "0 20px 40px rgba(0,0,0,0.2)" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 style={{ marginTop: 0, color: isAccepted ? "#15803d" : "#dc2626" }}>
+          {isAccepted ? "🎉 تأكيد إرسال إشعار القبول" : "📩 تأكيد إرسال رسالة الاعتذار بعدم القبول"}
+        </h3>
+        <p style={{ fontSize: 15, lineHeight: 1.7 }}>
+          أنت متأكد من الإرسال؟ سيتم إرسال{" "}
+          <strong>{isAccepted ? "رسالة القبول" : "رسالة الاعتذار اللطيفة بعدم القبول"}</strong> عبر واتساب إلى المرشح{" "}
+          <strong>({candidate.fullName})</strong> بخصوص وظيفة <strong>({jobTitle})</strong>.
+        </p>
+        <div
+          style={{
+            background: "var(--bg)",
+            padding: "10px 14px",
+            borderRadius: 8,
+            fontSize: 13,
+            marginBottom: 18,
+          }}
+        >
+          • سيتم نقل المرشح تلقائياً إلى قائمة <strong>{isAccepted ? "المقبولين" : "المرفوضين"}</strong> وتوثيق الإشعار في التقارير.
+        </div>
+        <div className="flex-gap" style={{ justifyContent: "flex-end" }}>
+          <button type="button" className="btn btn-outline" disabled={busy} onClick={onCancel}>
+            إلغاء وتراجع
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            style={{
+              background: isAccepted ? "#15803d" : "#dc2626",
+              color: "#fff",
+              border: "none",
+            }}
+            onClick={onConfirm}
+          >
+            {busy ? "جاري التنفيذ..." : "✓ نعم، متأكد — إرسال الآن"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function DashboardLayout({
@@ -747,12 +816,14 @@ export default function DashboardLayout({
           >
             📅 جدول المقابلات
           </button>
-          <button
-            className={`btn btn-sm ${tab === "decisions" ? "btn-primary" : "btn-outline"}`}
-            onClick={() => { setTab("decisions"); setSelectedJob(null); }}
-          >
-            ✅ المقبولون والمرفوضون
-          </button>
+          {isOwner && (
+            <button
+              className={`btn btn-sm ${tab === "decisions" ? "btn-primary" : "btn-outline"}`}
+              onClick={() => { setTab("decisions"); setSelectedJob(null); }}
+            >
+              ✅ المقبولون والمرفوضون
+            </button>
+          )}
           <button
             className={`btn btn-sm ${tab === "create" ? "btn-primary" : "btn-outline"}`}
             onClick={() => { setTab("create"); setSelectedJob(null); }}
@@ -781,7 +852,7 @@ export default function DashboardLayout({
           />
         )}
 
-        {tab === "decisions" && (
+        {tab === "decisions" && isOwner && (
           <DecisionsBoardView
             jobs={jobs}
             companyName={session.company?.name || ""}
@@ -885,7 +956,6 @@ export default function DashboardLayout({
   );
 }
 
-// الخانة العلوية الرئيسية: قائمة المقبولين والمرفوضين مع إرسال الإشعارات عبر واتساب
 function DecisionsBoardView({
   jobs,
   companyName,
@@ -901,6 +971,13 @@ function DecisionsBoardView({
   const [loading, setLoading] = useState(true);
   const [jobFilter, setJobFilter] = useState<string>("ALL");
   const [subFilter, setSubFilter] = useState<"ALL" | "ACCEPTED" | "REJECTED">("ALL");
+
+  const [pendingAction, setPendingAction] = useState<{
+    job: any;
+    candidate: any;
+    decision: "accepted" | "rejected";
+  } | null>(null);
+  const [sending, setSending] = useState(false);
 
   const loadDecisions = useCallback(async () => {
     setLoading(true);
@@ -935,28 +1012,47 @@ function DecisionsBoardView({
       ? rejectedList
       : byJob;
 
-  async function handleNotifyWhatsApp(job: any, candidate: any, decision: "accepted" | "rejected") {
-    triggerDecisionWhatsApp(candidate, job.title, companyName, decision);
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const logEntry =
-      decision === "accepted"
-        ? `🎉 تم إشعار المرشح بالقبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`
-        : `📩 تم إشعار المرشح بعدم القبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`;
-    const updatedNotes = candidate.notes ? `${candidate.notes}\n${logEntry}` : logEntry;
+  async function executeConfirmedNotify() {
+    if (!pendingAction) return;
+    const { job, candidate, decision } = pendingAction;
+    setSending(true);
+    try {
+      triggerDecisionWhatsApp(candidate, job.title, companyName, decision);
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const logEntry =
+        decision === "accepted"
+          ? `🎉 تم إشعار المرشح بالقبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`
+          : `📩 تم إشعار المرشح بعدم القبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`;
+      const updatedNotes = candidate.notes ? `${candidate.notes}\n${logEntry}` : logEntry;
 
-    await apiFetch(`/candidates/${candidate.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ notes: updatedNotes }),
-    });
-    await loadDecisions();
+      await apiFetch(`/candidates/${candidate.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ notes: updatedNotes }),
+      });
+      setPendingAction(null);
+      await loadDecisions();
+    } finally {
+      setSending(false);
+    }
   }
 
   return (
     <div>
+      {pendingAction && (
+        <DecisionConfirmModal
+          candidate={pendingAction.candidate}
+          jobTitle={pendingAction.job.title}
+          decision={pendingAction.decision}
+          busy={sending}
+          onCancel={() => setPendingAction(null)}
+          onConfirm={executeConfirmedNotify}
+        />
+      )}
+
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="flex-between" style={{ flexWrap: "wrap", gap: 12 }}>
           <div>
-            <h2 style={{ margin: "0 0 4px" }}>✅ سجل المقبولين والمرفوضين</h2>
+            <h2 style={{ margin: "0 0 4px" }}>✅ سجل المقبولين والمرفوضين (صلاحية مدير الموارد البشرية)</h2>
             <div className="text-muted" style={{ fontSize: 13 }}>
               المقبولون: <strong style={{ color: "#15803d" }}>{acceptedList.length}</strong> · المرفوضون:{" "}
               <strong style={{ color: "#dc2626" }}>{rejectedList.length}</strong>
@@ -1066,7 +1162,7 @@ function DecisionsBoardView({
                           <button
                             className="btn btn-sm"
                             style={{ background: "#15803d", color: "#fff", border: "none" }}
-                            onClick={() => handleNotifyWhatsApp(job, candidate, "accepted")}
+                            onClick={() => setPendingAction({ job, candidate, decision: "accepted" })}
                           >
                             {alreadyNotified ? "🔄 إعادة إشعار القبول (واتساب)" : "🎉 إشعار بالقبول (واتساب)"}
                           </button>
@@ -1074,7 +1170,7 @@ function DecisionsBoardView({
                           <button
                             className="btn btn-sm"
                             style={{ background: "#dc2626", color: "#fff", border: "none" }}
-                            onClick={() => handleNotifyWhatsApp(job, candidate, "rejected")}
+                            onClick={() => setPendingAction({ job, candidate, decision: "rejected" })}
                           >
                             {alreadyNotified ? "🔄 إعادة رسالة الاعتذار (واتساب)" : "📩 رسالة اعتذار لطيفة (واتساب)"}
                           </button>
@@ -1098,7 +1194,6 @@ function DecisionsBoardView({
   );
 }
 
-// صفحة جدول مواعيد المقابلات الشامل
 function InterviewsScheduleView({
   jobs,
   companyName,
@@ -1548,43 +1643,53 @@ function JobCandidatesView({
   const [companyLocation, setCompanyLocation] = useState("");
   const [officeFloor, setOfficeFloor] = useState("");
 
+  const [pendingDecision, setPendingDecision] = useState<"accepted" | "rejected" | null>(null);
+  const [sendingDecision, setSendingDecision] = useState(false);
+
   useEffect(() => {
     setNotes(selectedCandidate?.notes || "");
     setShowInviteBox(false);
+    setPendingDecision(null);
   }, [selectedCandidate]);
 
-  // إشعار المرشح بالقبول أو برسالة اعتذار لطيفة عند عدم القبول عبر واتساب
-  async function handleDecisionClick(decision: "accepted" | "rejected") {
-    if (!selectedCandidate) return;
+  async function executeConfirmedDecision() {
+    if (!isOwner || !selectedCandidate || !pendingDecision) return;
+    setSendingDecision(true);
+    try {
+      triggerDecisionWhatsApp(selectedCandidate, job.title, companyName, pendingDecision);
 
-    triggerDecisionWhatsApp(selectedCandidate, job.title, companyName, decision);
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const logEntry =
+        pendingDecision === "accepted"
+          ? `[قرار: مقبول] 🎉 تم إشعار المرشح بالقبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`
+          : `[قرار: مرفوض] 📩 تم إشعار المرشح بعدم القبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`;
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const logEntry =
-      decision === "accepted"
-        ? `[قرار: مقبول] 🎉 تم إشعار المرشح بالقبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`
-        : `[قرار: مرفوض] 📩 تم إشعار المرشح بعدم القبول (واتساب) | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`;
+      const updatedNotes = notes ? `${notes}\n${logEntry}` : logEntry;
+      const nextStatus = pendingDecision === "accepted" ? "shortlisted" : "rejected";
 
-    const updatedNotes = notes ? `${notes}\n${logEntry}` : logEntry;
-    const nextStatus = decision === "accepted" ? "shortlisted" : "rejected";
-
-    const res = await apiFetch<{ candidate: any }>(`/candidates/${selectedCandidate.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ status: nextStatus, notes: updatedNotes }),
-    });
-    setNotes(updatedNotes);
-    onSelectCandidate(res.candidate);
-    onRefreshCandidates();
+      const res = await apiFetch<{ candidate: any }>(`/candidates/${selectedCandidate.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus, notes: updatedNotes }),
+      });
+      setNotes(updatedNotes);
+      setPendingDecision(null);
+      onSelectCandidate(res.candidate);
+      onRefreshCandidates();
+    } finally {
+      setSendingDecision(false);
+    }
   }
 
   async function updateStatus(candidateId: string, status: string) {
     if (status === "rejected") {
-      await handleDecisionClick("rejected");
+      if (!isOwner) return;
+      setPendingDecision("rejected");
       return;
     }
 
     let updatedNotes = notes;
     if (isCandidateAccepted(selectedCandidate)) {
+      if (!isOwner) return;
       const todayStr = new Date().toISOString().slice(0, 10);
       const resetLog = `[تغيير حالة: ${statusLabel(status)}] | التاريخ: ${todayStr} | المسؤول: ${currentActorName}`;
       updatedNotes = updatedNotes ? `${updatedNotes}\n${resetLog}` : resetLog;
@@ -1669,6 +1774,17 @@ function JobCandidatesView({
 
   return (
     <div>
+      {isOwner && selectedCandidate && pendingDecision && (
+        <DecisionConfirmModal
+          candidate={selectedCandidate}
+          jobTitle={job.title}
+          decision={pendingDecision}
+          busy={sendingDecision}
+          onCancel={() => setPendingDecision(null)}
+          onConfirm={executeConfirmedDecision}
+        />
+      )}
+
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="flex-between" style={{ flexWrap: "wrap", gap: 10 }}>
           <div>
@@ -1842,28 +1958,32 @@ function JobCandidatesView({
                   {st.label}
                 </button>
               ))}
-              <button
-                className="btn btn-sm"
-                style={{
-                  background: selectedIsAccepted ? "#15803d" : "#ecfdf5",
-                  color: selectedIsAccepted ? "#fff" : "#15803d",
-                  border: "1px solid #15803d",
-                }}
-                onClick={() => handleDecisionClick("accepted")}
-              >
-                🎉 مقبول (إشعار واتساب)
-              </button>
-              <button
-                className="btn btn-sm"
-                style={{
-                  background: selectedCandidate.status === "rejected" && !selectedIsAccepted ? "#dc2626" : "#fef2f2",
-                  color: selectedCandidate.status === "rejected" && !selectedIsAccepted ? "#fff" : "#dc2626",
-                  border: "1px solid #dc2626",
-                }}
-                onClick={() => handleDecisionClick("rejected")}
-              >
-                ❌ مرفوض (اعتذار لطيف واتساب)
-              </button>
+              {isOwner && (
+                <>
+                  <button
+                    className="btn btn-sm"
+                    style={{
+                      background: selectedIsAccepted ? "#15803d" : "#ecfdf5",
+                      color: selectedIsAccepted ? "#fff" : "#15803d",
+                      border: "1px solid #15803d",
+                    }}
+                    onClick={() => setPendingDecision("accepted")}
+                  >
+                    🎉 مقبول (إشعار واتساب)
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    style={{
+                      background: selectedCandidate.status === "rejected" && !selectedIsAccepted ? "#dc2626" : "#fef2f2",
+                      color: selectedCandidate.status === "rejected" && !selectedIsAccepted ? "#fff" : "#dc2626",
+                      border: "1px solid #dc2626",
+                    }}
+                    onClick={() => setPendingDecision("rejected")}
+                  >
+                    ❌ مرفوض (اعتذار لطيف واتساب)
+                  </button>
+                </>
+              )}
               <button
                 className="btn btn-sm"
                 style={{ background: "#16a34a", color: "#fff", border: "none" }}
