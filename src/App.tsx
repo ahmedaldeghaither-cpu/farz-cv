@@ -23,8 +23,9 @@ export interface SessionData {
     inviteCode?: string;
   } | null;
   member?: {
-    role: "owner" | "recruiter" | string;
-    name?: string;
+    userId?: string;
+    role: "owner" | "member" | string;
+    name?: string | null;
   } | null;
 }
 
@@ -34,8 +35,13 @@ export default function App() {
 
   const refreshSession = useCallback(async () => {
     try {
-      const data = await apiFetch<SessionData>("/session");
-      setSession(data);
+      const data = await apiFetch<{ user: any; member: any; company: any }>("/me");
+      setSession({
+        authenticated: Boolean(data?.user),
+        user: data?.user ?? null,
+        member: data?.member ?? null,
+        company: data?.company ?? null,
+      });
     } catch {
       setSession({ authenticated: false, user: null, company: null, member: null });
     } finally {
