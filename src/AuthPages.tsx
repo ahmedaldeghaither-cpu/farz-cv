@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { apiFetch, loginWithIdentity, loginWithStaffCode, logoutIdentity, signupWithIdentity } from "./api";
 
-export function LoginPage({ onSuccess }: { onSuccess: () => Promise<void> }) {
+export function LoginPage({ onSuccess }: { onSuccess?: () => Promise<void> }) {
   const [searchParams] = useSearchParams();
   const initialCode = (searchParams.get("code") || "").toUpperCase();
   const isRevoked = searchParams.get("revoked") === "1";
@@ -32,7 +32,9 @@ export function LoginPage({ onSuccess }: { onSuccess: () => Promise<void> }) {
     setLoading(true);
     try {
       await loginWithStaffCode(staffName.trim(), inviteCode.trim());
-      await onSuccess();
+      if (typeof onSuccess === "function") {
+        await onSuccess();
+      }
       navigate("/dashboard");
     } catch (err: any) {
       setError(err.message || "رمز الدعوة غير صحيح");
@@ -47,7 +49,9 @@ export function LoginPage({ onSuccess }: { onSuccess: () => Promise<void> }) {
     setLoading(true);
     try {
       await loginWithIdentity(email.trim(), password);
-      await onSuccess();
+      if (typeof onSuccess === "function") {
+        await onSuccess();
+      }
       navigate("/dashboard");
     } catch (err: any) {
       setError(err.message || "تعذر تسجيل الدخول");
@@ -160,7 +164,7 @@ export function LoginPage({ onSuccess }: { onSuccess: () => Promise<void> }) {
   );
 }
 
-export function SignupPage({ onSuccess }: { onSuccess: () => Promise<void> }) {
+export function SignupPage({ onSuccess }: { onSuccess?: () => Promise<void> }) {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -178,7 +182,9 @@ export function SignupPage({ onSuccess }: { onSuccess: () => Promise<void> }) {
       await signupWithIdentity(email.trim(), password, fullName.trim());
       try {
         await loginWithIdentity(email.trim(), password);
-        await onSuccess();
+        if (typeof onSuccess === "function") {
+          await onSuccess();
+        }
         navigate("/onboarding");
       } catch {
         setInfo("تم إنشاء الحساب! يرجى تفعيل بريدك الإلكتروني عبر الرابط المرسل إليك ثم تسجيل الدخول لإدخال مفتاح الترخيص.");
@@ -229,7 +235,7 @@ export function SignupPage({ onSuccess }: { onSuccess: () => Promise<void> }) {
   );
 }
 
-export function OnboardingPage({ user, onComplete }: { user: any; onComplete: () => Promise<void> }) {
+export function OnboardingPage({ user, onComplete }: { user?: any; onComplete?: () => Promise<void> }) {
   const [companyName, setCompanyName] = useState("");
   const [licenseKey, setLicenseKey] = useState("");
   const [name, setName] = useState(user?.name || "");
@@ -250,7 +256,9 @@ export function OnboardingPage({ user, onComplete }: { user: any; onComplete: ()
           name: name.trim(),
         }),
       });
-      await onComplete();
+      if (typeof onComplete === "function") {
+        await onComplete();
+      }
       navigate("/dashboard");
     } catch (err: any) {
       setError(err.message || "مفتاح الترخيص غير صحيح");
